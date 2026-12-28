@@ -1,0 +1,11 @@
+numpy
+laspy
+lazrs
+tifffile
+imagecodecs
+pillow
+duckdb
+shapely
+scipy
+urllib3
+certifi

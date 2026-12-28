@@ -1,0 +1,57 @@
+// Registry of live datasets. Each has one or more interchangeable providers returning the same
+// shape, so adding an alternative means adding one entry under `providers`.
+import gtfs from 'gtfs-realtime-bindings'
+import { pollBart } from './bart.mjs'
+import { tide, currents, ocean } from './ocean.mjs'
+const BB = { lo0: -122.887, lo1: -121.397, la0: 37.102, la1: 38.28 }
+const inside = (lo, la) => lo > BB.lo0 && lo < BB.lo1 && la > BB.la0 && la < BB.la1
+export const get = async (u, tries = 3) => {
+  try { const r = await fetch(u, { signal: AbortSignal.timeout(20000), headers: { 'User-Agent': 'Mozilla/5.0 (compatible; live-map)' } }); if (r.ok) return r; throw Object.assign(Error(`HTTP ${r.status}`), { final: r.status < 500 }) }
+  catch (e) { if (e.final || tries <= 1) throw e.cause ? Error(`${e.message} (${e.cause.code ?? e.cause.message})`) : e; await new Promise(r => setTimeout(r, 800)); return get(u, tries - 1) }
+}
+const json = async u => (await get(u)).json()
+// alt_geom is height above the WGS84 ellipsoid, which sits about 32 m above sea level here (hence +32).
+const readsb = list => list.filter(a => a.lat && inside(a.lon, a.lat)).map(a => ({
+  id: a.hex, p: [a.lon, a.lat], alt: a.alt_baro === 'ground' ? 0 : a.alt_geom != null ? a.alt_geom * .3048 + 32 : (a.alt_baro ?? 0) * .3048, ground: a.alt_baro === 'ground', gs: (a.gs ?? 0) * .5144, trk: a.track ?? a.true_heading ?? 0,
+  vs: (a.baro_rate ?? 0) * .00508, call: a.flight?.trim() || a.r || a.hex, type: a.t, cat: a.category, roll: a.roll, age: a.seen_pos ?? 0 }))
+const muni = async key => gtfs.transit_realtime.FeedMessage.decode(new Uint8Array(await (await get(`https://api.511.org/transit/vehiclepositions?agency=SF&api_key=${key}`)).arrayBuffer())).entity
+  .filter(e => e.vehicle?.position).map(({ id, vehicle: v }) => ({ id, p: [v.position.longitude, v.position.latitude], trk: v.position.bearing ?? 0, gs: v.position.speed ?? 0, line: v.trip?.routeId ?? '' }))
+const nws = async () => {
+  const st = ['KSFO', 'KOAK', 'KSJC', 'KHAF', 'KAPC', 'KLVK', 'KCCR'], r = await Promise.allSettled(st.map(s => json(`https://api.weather.gov/stations/${s}/observations/latest`)))
+  const out = r.flatMap((x, i) => x.status !== 'fulfilled' ? [] : [(({ properties: o, geometry: g }) => ({ id: st[i].slice(1), p: g.coordinates, text: o.textDescription, temp: o.temperature.value, wind: o.windSpeed.value, dir: o.windDirection.value,
+    vis: o.visibility.value, clouds: o.cloudLayers?.map(c => ({ base: c.base.value, amt: c.amount })) ?? [], wx: (o.presentWeather ?? []).map(w => ({ kind: w.weather, how: w.intensity })), at: o.timestamp }))(x.value)])
+  if (!out.length) throw Error('no stations answered'); return out
+}
+const WMO = c => c >= 95 ? 'Thunderstorm' : c >= 80 ? 'Rain showers' : c >= 71 ? 'Snow' : c >= 61 ? 'Rain' : c >= 51 ? 'Drizzle' : c >= 45 ? 'Fog' : c === 3 ? 'Overcast' : c === 2 ? 'Partly cloudy' : c === 1 ? 'Mostly clear' : 'Clear'
+const openMeteo = async () => {
+  const P = [['San Francisco', 37.77, -122.42], ['SFO', 37.62, -122.38], ['Oakland', 37.8, -122.25], ['San Jose', 37.34, -121.89], ['Half Moon Bay', 37.5, -122.48], ['Marin', 37.95, -122.55], ['Concord', 37.98, -122.03], ['Livermore', 37.68, -121.77]]
+  const r = await json(`https://api.open-meteo.com/v1/forecast?latitude=${P.map(p => p[1])}&longitude=${P.map(p => p[2])}&current=temperature_2m,weather_code,cloud_cover,cloud_cover_low,wind_speed_10m,wind_direction_10m,precipitation,visibility`)
+  return r.map((x, i) => { const c = x.current, k = c.cloud_cover, rain = c.precipitation; return { id: P[i][0], p: [P[i][2], P[i][1]], text: WMO(c.weather_code), temp: c.temperature_2m, wind: c.wind_speed_10m, dir: c.wind_direction_10m, vis: c.visibility ?? null,
+    clouds: k < 12 ? [] : [{ base: c.cloud_cover_low > 40 ? 500 : 1800, amt: k > 90 ? 'OVC' : k > 55 ? 'BKN' : k > 30 ? 'SCT' : 'FEW' }], wx: rain > 0 ? [{ kind: 'rain', how: rain > 4 ? 'heavy' : rain > 1 ? 'moderate' : 'light' }] : [], at: c.time + 'Z' } })
+}
+let stations
+export const DATASETS = {
+  aircraft: { label: 'Aircraft', what: 'Position, altitude, heading and type of every plane broadcasting ADS-B', providers: {
+    adsblol: { name: 'adsb.lol', url: 'https://adsb.lol', every: 8, run: async () => readsb((await json('https://api.adsb.lol/v2/point/37.7/-122.14/50')).ac) },
+    adsbfi: { name: 'adsb.fi', url: 'https://adsb.fi', every: 8, run: async () => readsb((await json('https://opendata.adsb.fi/api/v2/lat/37.7/lon/-122.14/dist/50')).aircraft) },
+    opensky: { name: 'OpenSky Network', url: 'https://opensky-network.org', every: 240, note: 'Free tier allows about one update every 4 minutes, and has no aircraft types', run: async () => ((await json(`https://opensky-network.org/api/states/all?lamin=${BB.la0}&lomin=${BB.lo0}&lamax=${BB.la1}&lomax=${BB.lo1}`)).states ?? []).filter(s => s[6]).map(s => ({
+      id: s[0], p: [s[5], s[6]], alt: s[8] ? 0 : s[13] != null ? s[13] + 32 : s[7] ?? 0, ground: s[8], gs: s[9] ?? 0, trk: s[10] ?? 0, vs: s[11] ?? 0, call: s[1]?.trim() || s[0], age: Math.max(0, Date.now() / 1000 - (s[3] ?? s[4])) })) } } },
+  bart: { label: 'BART trains', what: 'Predicted arrivals, used to estimate where each train is', providers: { bart: { name: 'BART GTFS-Realtime', url: 'https://www.bart.gov/schedules/developers/gtfs-realtime', every: 20, note: 'Positions are estimated; BART publishes no train GPS', run: () => pollBart(get) } } },
+  muni: { label: 'Muni', what: 'GPS position of every bus, light rail and cable car', providers: { sf511: { name: '511 SF Bay', url: 'https://511.org/open-data/token', every: 90, env: 'KEY_511', run: muni } } },
+  bikes: { label: 'Bike docks', what: 'Bikes and open docks at each station', providers: { lyft: { name: 'Bay Wheels GBFS', url: 'https://www.lyft.com/bikes/bay-wheels/system-data', every: 60, run: async () => {
+    stations ??= Object.fromEntries((await json('https://gbfs.lyft.com/gbfs/2.3/bay/en/station_information.json')).data.stations.map(s => [s.station_id, s]))
+    return (await json('https://gbfs.lyft.com/gbfs/2.3/bay/en/station_status.json')).data.stations.filter(s => stations[s.station_id]).map(s => { const i = stations[s.station_id]; return { id: s.station_id, p: [i.lon, i.lat], name: i.name, bikes: s.num_bikes_available, e: s.num_ebikes_available ?? 0, docks: s.num_docks_available } }) } } } },
+  weather: { label: 'Weather', what: 'Temperature, wind, clouds, rain and visibility', providers: {
+    nws: { name: 'National Weather Service', url: 'https://www.weather.gov/documentation/services-web-api', every: 300, note: 'Measured at 7 airports, updated about hourly', run: nws },
+    openmeteo: { name: 'Open-Meteo', url: 'https://open-meteo.com', every: 600, note: 'Weather model for 8 places, not direct measurements', run: openMeteo } } },
+  tide: { label: 'Tide level', what: 'Water level at 6 gauges and the next high or low', providers: { noaa: { name: 'NOAA CO-OPS', url: 'https://tidesandcurrents.noaa.gov', every: 360, run: () => tide(get) } } },
+  currents: { label: 'Tidal currents', what: 'Speed and direction of the flow at stations around the Bay', providers: { noaa: { name: 'NOAA current predictions', url: 'https://tidesandcurrents.noaa.gov/noaacurrents/', every: 300, note: 'Official predictions, not live measurements', run: () => currents(get, inside) } } },
+  ocean: { label: 'Ocean waves', what: 'Swell height, period and direction, and offshore wind', providers: { ndbc: { name: 'NDBC buoys 46237 and 46026', url: 'https://www.ndbc.noaa.gov/station_page.php?station=46237', every: 900, run: () => ocean(get) } } },
+  quakes: { label: 'Earthquakes', what: 'Every quake recorded in the last 7 days', providers: { usgs: { name: 'USGS', url: 'https://earthquake.usgs.gov/earthquakes/feed/', every: 60, run: async () => (await json('https://earthquake.usgs.gov/earthquakes/feed/v1.0/summary/all_week.geojson')).features.filter(f => inside(...f.geometry.coordinates)).map(f => ({ id: f.id, p: f.geometry.coordinates.slice(0, 2), depth: f.geometry.coordinates[2], mag: f.properties.mag, place: f.properties.place, at: f.properties.time })) } } },
+  chp: { label: 'Highway incidents', what: 'Crashes and hazards from dispatch logs', providers: { chp: { name: 'California Highway Patrol', url: 'https://cad.chp.ca.gov', every: 60, run: async () => {
+    const x = await (await get('https://media.chp.ca.gov/sa_xml/sa.xml')).text(), pick = (s, t) => s.match(new RegExp(`<${t}>"?(.*?)"?</${t}>`))?.[1] ?? ''
+    return x.split('<Log ID').slice(1).map(s => { const m = pick(s, 'LATLON').split(':').map(Number); return { id: s.match(/"(.*?)"/)[1], p: [-m[1] / 1e6, m[0] / 1e6], type: pick(s, 'LogType').replace(/^\S+?-/, ''), where: pick(s, 'Location'), at: pick(s, 'LogTime') } }).filter(i => inside(...i.p)) } } } },
+  calls: { label: '911 calls', what: 'San Francisco police and fire dispatch, to the nearest intersection', providers: { datasf: { name: 'DataSF', url: 'https://data.sf.gov/d/gnap-fj3t', every: 120, note: 'Calls marked sensitive are left out', run: async () => (await json('https://data.sf.gov/resource/gnap-fj3t.json?$limit=250&$order=received_datetime%20DESC&$where=sensitive_call=false')).filter(c => c.intersection_point).map(c => ({
+    id: c.id, p: c.intersection_point.coordinates, type: c.call_type_final_desc ?? c.call_type_original_desc, pri: c.priority_final, agency: c.agency, where: c.intersection_name?.replaceAll(' \\ ', ' & '), at: c.received_datetime })) } } },
+  cams: { label: 'Traffic cameras', what: 'Still images from highway cameras', providers: { caltrans: { name: 'Caltrans District 4', url: 'https://cwwp2.dot.ca.gov', every: 3600, run: async () => (await json('https://cwwp2.dot.ca.gov/data/d4/cctv/cctvStatusD04.json')).data.map(d => d.cctv).filter(c => c.inService === 'true').map(c => ({ id: c.index, p: [+c.location.longitude, +c.location.latitude], name: c.location.locationName, img: c.imageData.static.currentImageURL })).filter(c => inside(...c.p)) } } },
+}

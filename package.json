@@ -1,0 +1,23 @@
+{
+  "name": "voxel-bay",
+  "version": "1.0.0",
+  "description": "A live 3D voxel map of the San Francisco Bay Area, built from public data",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc --noEmit && vite build",
+    "start": "node server/index.mjs"
+  },
+  "type": "module",
+  "dependencies": {
+    "fflate": "^0.8.4",
+    "gtfs-realtime-bindings": "^2.2.0",
+    "three": "^0.188.0"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.12",
+    "@types/three": "^0.188.0",
+    "typescript": "^7.1.2",
+    "vite": "^8.4.6"
+  },
+  "private": true
+}

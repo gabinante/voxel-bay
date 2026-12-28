@@ -1,0 +1,12 @@
+node_modules/
+dist/
+data/
+public/tiles/
+.venv/
+__pycache__/
+.env
+.env.*
+!.env.example
+.DS_Store
+.playwright-mcp/
+*.log
