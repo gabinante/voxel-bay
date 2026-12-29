@@ -89,6 +89,11 @@ const EXTRA: Record<string, () => THREE.BufferGeometry> = {
   BART: () => coach({ L: 21.3, w: 3.2, h: 2.75, y0: .75, stripe: [[.35, .5, '#1f6fb8', 0], [2.45, .22, '#ffffff', 1]], doors: 3 }),
   LRV: () => coach({ L: 22.9, w: 2.65, h: 2.9, y0: .6, stripe: [[.3, .55, '#c8102e', 0], [2.6, .2, '#c8102e', 0]], doors: 4 }),
   BUS: () => coach({ L: 12.2, w: 2.55, h: 2.75, y0: .4, stripe: [[.35, .5, '#c8102e', 0]], doors: 2, bogies: false, round: .15 }),
+  VBUS: () => coach({ L: 12.2, w: 2.55, h: 2.75, y0: .4, stripe: [[.35, .5, '#1d5fa8', 0], [2.45, .18, '#ffffff', 1]], doors: 2, bogies: false, round: .15 }),
+  VLRV: () => coach({ L: 27.4, w: 2.65, h: 2.9, y0: .5, stripe: [[.3, .55, '#1d5fa8', 0], [2.6, .2, '#ffffff', 1]], doors: 4 }),
+  EBART: () => coach({ L: 20.4, w: 2.95, h: 3, y0: .7, stripe: [[.35, .5, '#1f6fb8', 0], [2.7, .22, '#ffffff', 1]], doors: 2 }),
+  OAC: () => coach({ L: 9, w: 2.8, h: 2.7, y0: .6, stripe: [[.35, .5, '#1f6fb8', 0]], doors: 1 }),
+  CALTRAIN: () => coach({ L: 24.6, w: 3, h: 4.3, y0: .5, stripe: [[.4, .9, '#c8202f', 0], [4, .25, '#c8202f', 0]], doors: 2, glassH: 1.7, glassY: .6 }),
   PCC: () => coach({ L: 14.2, w: 2.7, h: 2.6, y0: .6, stripe: [[.4, .8, '#ffffff', 1]], doors: 2, round: .6 }),
   CABLE: () => mergeGeometries([part(box(2.4, .5, 8.4, 0, .9, 0), '#5c1a1f'), part(box(2.3, 1.9, 4.2, 0, 2.05, 1.9), '#7a1f28'), part(box(2.34, .8, 3.8, 0, 2.3, 1.9), '#f0d9a0', { glow: .8 }), part(box(2.6, .25, 8.6, 0, 3.15, 0), '#e9dcc0'), part(box(1.2, .3, 7, 0, 3.4, 0), '#7a1f28'), ...[-1, 1].flatMap(s => [-3.9, -2.2, -.4].map(z => part(box(.1, 2, .1, s * 1.1, 2.1, z), '#c9a24a')))]),
 }
@@ -118,7 +123,7 @@ export function muniModel(line: string) {
 }
 export const vehicleTime = { value: 0 }, vehicleNight = { value: 0 }
 export function vehicleMaterial(ghost = false) {
-  const m = ghost ? new THREE.MeshBasicMaterial({ transparent: true, opacity: .4, depthWrite: false, depthFunc: THREE.GreaterDepth }) : new THREE.MeshLambertMaterial({ side: THREE.DoubleSide })
+  const m = ghost ? new THREE.MeshLambertMaterial({ transparent: true, opacity: .3, depthWrite: false, depthFunc: THREE.GreaterDepth }) : new THREE.MeshLambertMaterial({ side: THREE.DoubleSide })
   m.onBeforeCompile = s => {
     s.uniforms.uT = vehicleTime; s.uniforms.uN = vehicleNight
     s.vertexShader = s.vertexShader.replace('#include <common>', '#include <common>\nattribute vec3 pcol, fx, liv, bod; varying vec3 vP; varying float vG; uniform float uT;')
@@ -126,6 +131,5 @@ export function vehicleMaterial(ghost = false) {
     s.fragmentShader = s.fragmentShader.replace('#include <common>', '#include <common>\nvarying vec3 vP; varying float vG; uniform float uN;')
       .replace('#include <color_fragment>', 'diffuseColor.rgb = vP;').replace('#include <emissivemap_fragment>', 'totalEmissiveRadiance += vG>.99 ? vP*1.2 : vec3(1.,.82,.55)*vG*uN;')
   }
-  if (ghost) m.onBeforeCompile = s => { s.vertexShader = s.vertexShader.replace('#include <common>', '#include <common>\nattribute vec3 liv; varying vec3 vP;').replace('#include <begin_vertex>', '#include <begin_vertex>\nvP=liv;'); s.fragmentShader = s.fragmentShader.replace('#include <common>', '#include <common>\nvarying vec3 vP;').replace('#include <color_fragment>', 'diffuseColor.rgb = vP;') }
   return m
 }

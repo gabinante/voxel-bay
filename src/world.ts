@@ -1,5 +1,6 @@
 import * as THREE from 'three'
-export interface Index { half: number; cmx: number; cmy: number; k: number; tile: number; levels: Record<string, Record<string, [number, number]>> }
+import { NU, NIGHT_LIT, NIGHT_PARS, NIGHT_WATER } from './night'
+export interface Index { v?: string; half: number; cmx: number; cmy: number; k: number; tile: number; levels: Record<string, Record<string, [number, number]>> }
 export const U = {
   uSun: { value: new THREE.Vector3(0, 1, 0) }, uSunCol: { value: new THREE.Color() }, uSky: { value: new THREE.Color() }, uGround: { value: new THREE.Color() },
   uFog: { value: new THREE.Color() }, uFogD: { value: 1e-5 }, uFogH: { value: 500 }, uNight: { value: 0 }, uTime: { value: 0 }, uTide: { value: 1 },
@@ -15,22 +16,27 @@ vec3 fogged(vec3 c, vec3 w){ vec3 d=w-cameraPosition; float L=length(d), a=max(c
   float m = abs(s)<1e-3 ? exp(-a) : (exp(-a)-exp(-b))/s; return mix(uFog, c, exp(-L*uFogD*m)); }
 vec3 tone(vec3 c){ c=c*(2.51*c+.03)/(c*(2.43*c+.59)+.14); return pow(clamp(c,0.,1.),vec3(1./2.2)); }`
 const vert = `attribute vec4 qa; attribute vec4 qb; uniform float uCell, uTide, uTime; ${SEA}
-varying vec3 vW, vC; varying float vDown; flat varying float vFace, vKind, vAo; flat varying vec2 vCellId;
-void main(){ float f=mod(qb.w,8.), k=mod(floor(qb.w/8.),8.); vFace=f; vKind=k; vAo=floor(qb.w/64.);
+varying vec3 vW, vC; varying float vDown, vUp; flat varying float vPack; flat varying vec2 vCellId;
+void main(){ float f=mod(qb.w,8.), k=mod(floor(qb.w/8.),8.), sub=floor(qa.w/64.); vPack=qb.w+256.*(qa.w-sub*64.);
   float x=mod(qa.x,256.), z=floor(qa.x/256.); vec2 q=position.xy; float y=(qa.y-1000.)*.1, l=qa.z*.1; vec3 p;
   if(f<.5) p=vec3(x+q.x,y,z+1.-q.y); else if(f<1.5) p=vec3(x+1.,y-l*(1.-q.y),z+1.-q.x); else if(f<2.5) p=vec3(x,y-l*(1.-q.y),z+q.x);
   else if(f<3.5) p=vec3(x+q.x,y-l*(1.-q.y),z+1.); else if(f<4.5) p=vec3(x+1.-q.x,y-l*(1.-q.y),z); else p=vec3(x+q.x,y,z+q.y);
-  p.xz*=uCell; if(k>.5&&k<1.5) p.y+=uTide; vDown=f>.5&&f<4.5?l*(1.-q.y):0.;
+  if(sub>.5){ float u=max(1.,uCell/8.); sub=floor(sub/2.); p.xz=vec2(x,z)*uCell+(p.xz-vec2(x,z)+vec2(mod(sub,8.),floor(sub/8.)))*u; } else p.xz*=uCell;
+  if(k>.5&&k<1.5) p.y+=uTide; vDown=f>.5&&f<4.5?l*(1.-q.y):0.; vUp=l*q.y;
   vec4 w=modelMatrix*vec4(p,1.); if(k>.5&&k<1.5&&uCell<17.){ float ph=swellPh(w.xz); w.y+=swellAmp(w.xz)*(sin(ph)+.18*sin(ph*2.+1.)); } vW=w.xyz; vC=pow(qb.rgb/255.,vec3(2.2)); vCellId=floor((modelMatrix[3].xz)/uCell+.5)+vec2(x,z);
   gl_Position=projectionMatrix*viewMatrix*w; }`
 const frag = `uniform mat4 uShV; uniform float uShR,uShF,uShOn; uniform sampler2D uShT; uniform float uCell,uNight,uTime; uniform vec3 uSun,uSunCol,uSky,uGround; ${FOG} ${SEA}
-varying vec3 vW, vC; varying float vDown; flat varying float vFace, vKind, vAo; flat varying vec2 vCellId;
+varying vec3 vW, vC; varying float vDown; flat varying float vPack; flat varying vec2 vCellId;
 float h2(vec2 p){ vec3 q=fract(vec3(p.xyx)*.1031); q+=dot(q,q.yzx+33.33); return fract((q.x+q.y)*q.z); }
-float shadow(vec3 w, vec3 n){ if(uShOn<.5) return 1.; float tx=2.*uShR/4096.; vec4 p=uShV*vec4(w+n*(tx*1.5+uCell*.15)+uSun*tx,1.); vec2 u=p.xy/uShR*.5+.5; float z=-p.z/uShF;
+${NIGHT_PARS}
+// stair: walls lit as a slanted plane look further out for shadow, or their own steps would shade them
+float shadow(vec3 w, vec3 n, float stair){ if(uShOn<.5) return 1.; float tx=2.*uShR/4096.; vec4 p=uShV*vec4(w+n*(tx*1.5+uCell*(.15+stair*1.1))+uSun*tx,1.); vec2 u=p.xy/uShR*.5+.5; float z=-p.z/uShF;
   if(u.x<0.||u.y<0.||u.x>1.||u.y>1.) return 1.; float s=0.; for(int i=0;i<4;i++){ vec2 o=(vec2(i&1,i>>1)-.5)/4096.; s+=step(z,texture2D(uShT,u+o).r+tx*.6/uShF); }
   vec2 e=abs(u-.5)*2.; return mix(s*.25,1.,smoothstep(.85,1.,max(e.x,e.y))); }
 void main(){
-  vec3 n = vFace<.5?vec3(0,1,0):vFace<1.5?vec3(1,0,0):vFace<2.5?vec3(-1,0,0):vFace<3.5?vec3(0,0,1):vFace<4.5?vec3(0,0,-1):vec3(0,-1,0);
+  // one packed varying: every extra float per vertex costs several % at 10 M quads
+  float ang=floor(vPack/256.), vFace=mod(vPack,8.), vKind=mod(floor(vPack/8.),8.), vAo=mod(floor(vPack/64.),4.);
+  vec3 n = ang>.5?vec3(cos((ang-1.)*.1308997),0.,sin((ang-1.)*.1308997)):vFace<.5?vec3(0,1,0):vFace<1.5?vec3(1,0,0):vFace<2.5?vec3(-1,0,0):vFace<3.5?vec3(0,0,1):vFace<4.5?vec3(0,0,-1):vec3(0,-1,0);
   vec3 V=normalize(cameraPosition-vW), c; float dist=length(cameraPosition-vW);
   if((vKind>.5&&vKind<1.5)||(vKind>4.5&&vFace<.5)){
     // Wave slopes: ocean swell plus wind sea in seven directions around the wind. Each fades out before
@@ -47,82 +53,88 @@ void main(){
     vec3 deep=lake?vec3(.03,.075,.07):mix(vec3(.012,.06,.085),vec3(.05,.115,.105),smoothstep(-2000.,14000.,vW.x-uGate)); // the Bay is greener and siltier than the ocean
     vec3 sky=mix(uFog,uSky,smoothstep(0.,.45,Rr.y))*.95; c=mix(deep*(light*3.2+.25*uSky), sky, fr);
     float th=max(0.,dot(G,normalize(uSun.xz+1e-4)))*max(uSun.y,0.); c+=vec3(.02,.10,.09)*th*3.*dot(uSunCol,vec3(.33));
-    float sp=mix(420.,30.,clamp(sqrt(rough)*9.+px*.004,0.,1.)); c+=uSunCol*shadow(vW,vec3(0,1,0))*pow(max(dot(Rr,uSun),0.),sp)*sp*.006;
+    float sp=mix(420.,30.,clamp(sqrt(rough)*9.+px*.004,0.,1.)); c+=uSunCol*shadow(vW,vec3(0,1,0),0.)*pow(max(dot(Rr,uSun),0.),sp)*sp*.006;
     float foam=smoothstep(3.6-min(ws,16.)*.13,4.6-min(ws,16.)*.13,crest+n0*.7)*smoothstep(4.,9.,ws)*micro*open; c=mix(c,(uSky+uSunCol*max(uSun.y,0.))*.8,foam*.7);
+    ${NIGHT_WATER}
   } else {
-    float sun=max(dot(n,uSun),0.); if(sun>0.) sun*=shadow(vW,n); vec3 amb=mix(uGround,uSky,n.y*.5+.5);
+    float sun=max(dot(n,uSun),0.); if(sun>0.) sun*=shadow(vW,n,min(ang,1.)); vec3 amb=mix(uGround,uSky,n.y*.5+.5);
     float ao=vFace<.5?1.-vAo*.13:1.;
-    float lum=dot(vC,vec3(.3,.6,.1)); vec3 a=max(mix(vec3(lum),vC,1.45),0.)*.72*(.92+.16*h2(vCellId)); if(vFace>.5) a*=.82;
+    float lum=dot(vC,vec3(.3,.6,.1)); vec3 a=max(mix(vec3(lum),vC,1.45),0.)*.72*(vFace<.5?.92+.16*h2(vCellId):.98+.04*h2(vCellId)); if(vFace>.5) a*=.82;
     c=a*(amb*ao+uSunCol*sun*mix(1.,ao,.5));
     // voxel edges, faded out before they alias
     vec2 uv=vFace<.5||vFace>4.5?vW.xz:vec2(vFace<2.5?vW.z:vW.x,vW.y); float s=min(uCell,4.); vec2 cs=vFace<.5||vFace>4.5?vec2(uCell):vec2(uCell,s);
     vec2 e=abs(fract(uv/cs+.5)-.5)*cs, fw=fwidth(uv); float px=max(fw.x,fw.y); float line=1.-smoothstep(0.,max(px*1.2,.06),min(e.x,e.y));
     c*=1.-line*.22*(1.-smoothstep(.08,.35,px/uCell));
-    if(uNight>.01&&vKind>1.5&&vKind<2.5){
-      if(vFace>.5&&vFace<4.5){ vec2 wv=vec2(vFace<2.5?vW.z:vW.x,vW.y); vec2 id=floor(wv/vec2(4.,4.)); vec2 q=fract(wv/vec2(4.,4.));
-        float bld=h2(floor(vW.xz/40.)+5.), lit=step(.55+.35*bld,h2(id+vFace*17.)), m=step(.22,q.x)*step(q.x,.78)*step(.25,q.y)*step(q.y,.8);
-        float far=smoothstep(.15,.7,px/4.), vfar=smoothstep(1.,5.,px); vec3 warm=mix(vec3(1.,.6,.26),vec3(.7,.84,1.),step(.72,h2(id.yx+3.)));
-        c+=warm*uNight*mix(mix(lit*m,lit*.4,far),.10*(1.-bld*.6),vfar)*1.1; } }
-    // street lighting on paved (grey) ground
-    if(uNight>.01&&vFace<.5&&(vKind<.5||vKind>3.5)){ float sat=max(vC.r,max(vC.g,vC.b))-min(vC.r,min(vC.g,vC.b)); float pave=step(sat,.05+lum*.1)*step(.1,lum);
-      c+=vec3(1.,.58,.24)*uNight*pave*(uCell<5.?.03+step(.972,h2(vCellId+7.))*.9:.05); }
+    ${NIGHT_LIT}
   }
   gl_FragColor=vec4(tone(fogged(c,vW)),1.); }`
 
-interface Tile { mesh?: THREE.Mesh; top?: Int16Array; kind?: Uint8Array; state: 0 | 1 | 2; used: number; L: number; x: number; z: number; quads: number }
+interface Tile { mesh?: THREE.Mesh; top?: Int16Array; kind?: Uint8Array; hang?: Uint32Array; state: 0 | 1 | 2; used: number; L: number; x: number; z: number; quads: number }
 export class World {
   group = new THREE.Group(); tiles = new Map<string, Tile>(); mats: THREE.ShaderMaterial[] = []; detail = 4; depth: THREE.ShaderMaterial[] = []
   private pool: Worker[] = []; private busy: number[] = []; private queue: { key: string; d: number }[] = []; private frame = 0
   private quad = new THREE.BufferAttribute(new Float32Array([0, 0, 0, 1, 0, 0, 1, 1, 0, 0, 1, 0]), 3); private idx = new THREE.BufferAttribute(new Uint16Array([0, 1, 2, 0, 2, 3]), 1)
-  maxL: number; pending = 0; drawn = 0; quads = 0; version = 0
+  /** The finest level: -1 (0.5 m) where it has been built. */
+  minL: number; maxL: number; pending = 0; drawn = 0; quads = 0; version = 0
   constructor(public ix: Index) {
-    this.maxL = Math.max(...Object.keys(ix.levels).map(Number))
-    for (let L = 0; L <= this.maxL; L++) this.mats[L] = new THREE.ShaderMaterial({ vertexShader: vert, fragmentShader: frag, uniforms: { ...U, uCell: { value: 1 << L } } })
-    for (let L = 0; L <= this.maxL; L++) this.depth[L] = new THREE.ShaderMaterial({ side: THREE.DoubleSide, uniforms: { ...U, uCell: { value: 1 << L } },
+    const all = Object.keys(ix.levels).map(Number); this.minL = Math.min(...all); this.maxL = Math.max(...all)
+    for (let L = this.minL; L <= this.maxL; L++) this.mats[L] = new THREE.ShaderMaterial({ vertexShader: vert, fragmentShader: frag, uniforms: { ...U, ...NU, uCell: { value: 2 ** L } } })
+    for (let L = this.minL; L <= this.maxL; L++) this.depth[L] = new THREE.ShaderMaterial({ side: THREE.DoubleSide, uniforms: { ...U, uCell: { value: 2 ** L } },
       vertexShader: vert, fragmentShader: `uniform mat4 uShV; uniform float uShF; varying vec3 vW; void main(){ gl_FragColor=vec4(-(uShV*vec4(vW,1.)).z/uShF,0.,0.,1.); }` })
-    for (let i = 0; i < Math.min(6, navigator.hardwareConcurrency || 4); i++) {
+    for (let i = 0; i < Math.max(2, Math.min(8, (navigator.hardwareConcurrency || 4) - 2)); i++) {
       const w = new Worker(new URL('./mesher.ts', import.meta.url), { type: 'module' }); this.busy[i] = 0
-      w.onmessage = e => { this.busy[i]--; this.pending--; this.done(e.data) }; this.pool.push(w)
+      w.onmessage = e => { this.busy[i]--; this.pending--; this.done(e.data); this.pump() }; this.pool.push(w)
     }
   }
   xz(lon: number, lat: number): [number, number] {
     const R = 6378137, { cmx, cmy, k } = this.ix
     return [(lon * Math.PI / 180 * R - cmx) * k, -(Math.log(Math.tan(Math.PI / 4 + lat * Math.PI / 360)) * R - cmy) * k]
   }
-  private done(m: { id: string; err?: string; n: number; a: Uint16Array; b: Uint8Array; top: Int16Array; kind: Uint8Array }) {
+  lonlat(x: number, z: number): [number, number] {
+    const R = 6378137, { cmx, cmy, k } = this.ix
+    return [(x / k + cmx) / R * 180 / Math.PI, (Math.atan(Math.exp((cmy - z / k) / R)) * 360 - Math.PI * 90) / Math.PI]
+  }
+  private done(m: { id: string; err?: string; n: number; a: Uint16Array; b: Uint8Array; top: Int16Array; kind: Uint8Array; hang?: Uint32Array }) {
     const t = this.tiles.get(m.id); if (!t) return
     if (m.err) { console.warn('tile', m.id, m.err); this.tiles.delete(m.id); return }
     const g = new THREE.InstancedBufferGeometry(); g.setAttribute('position', this.quad); g.setIndex(this.idx)
     g.setAttribute('qa', new THREE.InstancedBufferAttribute(m.a, 4)); g.setAttribute('qb', new THREE.InstancedBufferAttribute(m.b, 4)); g.instanceCount = m.n
-    const s = 128 << t.L, [lo, hi] = this.ix.levels[t.L][`${t.x}_${t.z}`]
+    const s = 128 * 2 ** t.L, [lo, hi] = this.ix.levels[t.L][`${t.x}_${t.z}`]
     g.boundingBox = new THREE.Box3(new THREE.Vector3(0, lo / 10 - 40, 0), new THREE.Vector3(s, hi / 10 + 10, s)); g.boundingSphere = g.boundingBox.getBoundingSphere(new THREE.Sphere())
     const mesh = new THREE.Mesh(g, this.mats[t.L]); mesh.position.set(t.x * s - this.ix.half, 0, t.z * s - this.ix.half); mesh.matrixAutoUpdate = false; mesh.updateMatrix(); mesh.visible = false
-    this.group.add(mesh); t.mesh = mesh; t.top = m.top; t.kind = m.kind; t.state = 2; t.quads = m.n; this.version++
+    this.group.add(mesh); t.mesh = mesh; t.top = m.top; t.kind = m.kind; t.hang = m.hang; t.state = 2; t.quads = m.n; this.version++
   }
   private want(L: number, x: number, z: number, d: number) {
     const key = `${L}/${x}_${z}`; let t = this.tiles.get(key)
     if (!t) { t = { state: 0, used: 0, L, x, z, quads: 0 }; this.tiles.set(key, t) }
     t.used = this.frame; if (t.state === 0) this.queue.push({ key, d }); return t
   }
+  /** True once everything in view is drawn at its final detail. */
+  get settled() { return this.drawn > 0 && !this.pending && !this.queue.length }
+  /** Hands waiting tiles to the workers, a few each so that none sits idle between frames. */
+  private pump() {
+    while (this.queue.length) {
+      const i = this.busy.indexOf(Math.min(...this.busy)); if (this.busy[i] >= 3) return
+      const { key } = this.queue.pop()!, t = this.tiles.get(key); if (!t || t.state) continue; t.state = 1; this.busy[i]++; this.pending++
+      this.pool[i].postMessage({ id: key, url: new URL(`/tiles/${key}.bin?v=${this.ix.v ?? ''}`, location.href).href, cell: 2 ** t.L })
+    }
+  }
   update(cam: THREE.Vector3) {
     this.frame++; this.queue = []; for (const t of this.tiles.values()) if (t.mesh) t.mesh.visible = false
     this.drawn = this.quads = 0
-    const visit = (L: number, x: number, z: number) => {
-      const t = this.tiles.get(`${L}/${x}_${z}`)!, s = 128 << L, X = x * s - this.ix.half, Z = z * s - this.ix.half
-      const dx = Math.max(X - cam.x, 0, cam.x - X - s), dz = Math.max(Z - cam.z, 0, cam.z - Z - s), d = Math.hypot(dx, Math.max(0, cam.y - 100), dz)
-      if (L > 0 && d < s * this.detail * .5 && this.ix.levels[L - 1][`${2 * x}_${2 * z}`]) {
-        const c = [0, 1, 2, 3].map(i => this.want(L - 1, 2 * x + (i & 1), 2 * z + (i >> 1), d / s))
-        if (c.every(q => q.state === 2)) { for (const q of c) visit(q.L, q.x, q.z); return }
+    // Everything the view needs is asked for at once, coarse and near tiles first; what has arrived is drawn meanwhile.
+    const near = (L: number, x: number, z: number) => { const s = 128 * 2 ** L, X = x * s - this.ix.half, Z = z * s - this.ix.half
+      return Math.hypot(Math.max(X - cam.x, 0, cam.x - X - s), Math.max(0, cam.y - 100), Math.max(Z - cam.z, 0, cam.z - Z - s)) / s }
+    const visit = (L: number, x: number, z: number, t: Tile, draw: boolean) => {
+      const d = near(L, x, z)
+      if (L > this.minL && d < this.detail * .5 && this.ix.levels[L - 1][`${2 * x}_${2 * z}`]) {
+        const c = [0, 1, 2, 3].map(i => this.want(L - 1, 2 * x + (i & 1), 2 * z + (i >> 1), d)), all = draw && c.every(q => q.state === 2)
+        for (const q of c) visit(q.L, q.x, q.z, q, all); if (all) return
       }
-      if (t.mesh) { t.mesh.visible = true; this.drawn++; this.quads += t.quads }
+      if (draw && t.mesh) { t.mesh.visible = true; this.drawn++; this.quads += t.quads }
     }
-    const root = this.want(this.maxL, 0, 0, 0); if (root.state === 2) visit(this.maxL, 0, 0)
-    this.queue.sort((a, b) => a.d - b.d)
-    for (const { key } of this.queue) {
-      const i = this.busy.indexOf(Math.min(...this.busy)); if (this.busy[i] >= 2) break
-      const t = this.tiles.get(key)!; if (t.state) continue; t.state = 1; this.busy[i]++; this.pending++
-      this.pool[i].postMessage({ id: key, url: new URL(`/tiles/${key}.bin`, location.href).href, cell: 1 << t.L })
-    }
+    visit(this.maxL, 0, 0, this.want(this.maxL, 0, 0, 0), true)
+    this.queue.sort((a, b) => b.d - a.d); this.pump()
     if (this.tiles.size > 900) {
       const old = [...this.tiles].filter(([, t]) => t.used < this.frame - 120 && t.state !== 1).sort((a, b) => a[1].used - b[1].used).slice(0, this.tiles.size - 800)
       for (const [k, t] of old) { if (t.mesh) { this.group.remove(t.mesh); t.mesh.geometry.deleteAttribute('position'); t.mesh.geometry.setIndex(null); t.mesh.geometry.dispose() } this.tiles.delete(k) }
@@ -145,14 +157,30 @@ export class World {
   /** Surface height at a point from the finest loaded tile (includes rooftops), rounded as the mesher draws it. */
   height(x: number, z: number) {
     const H = this.ix.half; if (Math.abs(x) >= H || Math.abs(z) >= H) return 0
-    for (let L = 0; L <= this.maxL; L++) { const s = 128 << L, i = Math.floor((x + H) / s), j = Math.floor((z + H) / s), t = this.tiles.get(`${L}/${i}_${j}`)
-      if (t?.top) { const c = 1 << L; const k = (Math.floor((z + H - j * s) / c) + 1) * 130 + Math.floor((x + H - i * s) / c) + 1, st = Math.min(c, 4); return t.kind![k] === 1 ? 0 : Math.max(1, Math.round(t.top[k] / 10 / st)) * st } }
+    for (let L = this.minL; L <= this.maxL; L++) { const s = 128 * 2 ** L, i = Math.floor((x + H) / s), j = Math.floor((z + H) / s), t = this.tiles.get(`${L}/${i}_${j}`)
+      if (t?.top) { const c = 2 ** L; const k = (Math.floor((z + H - j * s) / c) + 1) * 130 + Math.floor((x + H - i * s) / c) + 1, st = Math.min(c, 4); return t.kind![k] === 1 ? 0 : Math.max(1, Math.round(t.top[k] / 10 / st)) * st } }
     return 0
+  }
+  /** Tops of what hangs over a point (bridge decks, cables), lowest first; none where bridges are drawn solid. */
+  private hung(x: number, z: number) {
+    const H = this.ix.half, o: number[] = []; if (Math.abs(x) >= H || Math.abs(z) >= H) return o
+    for (let L = this.minL; L <= this.maxL; L++) { const s = 128 * 2 ** L, i = Math.floor((x + H) / s), j = Math.floor((z + H) / s), t = this.tiles.get(`${L}/${i}_${j}`); if (!t?.top) continue
+      const c = 2 ** L, h = t.hang; if (!h) return o
+      const k = (Math.floor((z + H - j * s) / c) << 7 | Math.floor((x + H - i * s) / c)) * 65536; let lo = 0, hi = h.length; while (lo < hi) { const m = (lo + hi) >> 1; if (h[m] < k) lo = m + 1; else hi = m }
+      for (; lo < h.length && h[lo] < k + 65536; lo++) o.push((h[lo] - k) * c); return o }
+    return o
+  }
+  /** Height of a bridge's roadway at (x, z), looking up to 3 m either side of a line heading (dx, dz). Over water the lowest deck, below the
+   *  cables; over land the highest, above whatever it crosses. */
+  deck(x: number, z: number, dx: number, dz: number) {
+    const water = this.isWater(x, z); let y = water ? 1e9 : -1e9
+    for (const c of [0, -1.5, 1.5, -3, 3]) for (const v of this.hung(x - dz * c, z + dx * c)) if (!water || v > 3) y = water ? Math.min(y, v) : Math.max(y, v)
+    return Math.abs(y) < 1e9 ? y : this.height(x, z)
   }
   isWater(x: number, z: number) {
     const H = this.ix.half; if (Math.abs(x) >= H || Math.abs(z) >= H) return false
-    for (let L = 0; L <= this.maxL; L++) { const s = 128 << L, i = Math.floor((x + H) / s), j = Math.floor((z + H) / s), t = this.tiles.get(`${L}/${i}_${j}`)
-      if (t?.kind) { const c = 1 << L; return t.kind[(Math.floor((z + H - j * s) / c) + 1) * 130 + Math.floor((x + H - i * s) / c) + 1] === 1 } }
+    for (let L = this.minL; L <= this.maxL; L++) { const s = 128 * 2 ** L, i = Math.floor((x + H) / s), j = Math.floor((z + H) / s), t = this.tiles.get(`${L}/${i}_${j}`)
+      if (t?.kind) { const c = 2 ** L; return t.kind[(Math.floor((z + H - j * s) / c) + 1) * 130 + Math.floor((x + H - i * s) / c) + 1] === 1 } }
     return false
   }
   /** Street level: the lowest surface nearby, so vehicles sit under trees and beside buildings. */

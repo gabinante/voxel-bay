@@ -1,12 +1,21 @@
 import * as THREE from 'three'
 import type { World } from './world'
 import { model, vehicleMaterial, halfHeight } from './vehicles'
+import { BRIDGE, KIND, STEP, describe, ease, linesOf, locate, rowsOf, when, type Mode, type Net, type Pt, type Row, type Shape, type Vehicle } from './transit'
 export interface Item { id: string; x: number; z: number; y?: number; vx?: number; vz?: number; vy?: number; yaw?: number; roll?: number; size?: [number, number, number]; color: string; title: string; sub: string; cam?: string
-  model?: string; body?: string; cars?: number; under?: number; path?: [number, number][]; f?: number; dur?: number; t0?: number
-  cx?: number; cz?: number; cy?: number; gy?: number; cyaw?: number; croll?: number; sx?: number; sy?: number; len?: number; s?: number; y0?: number; y1?: number }
+  model?: string; body?: string; t0?: number; plan?: Plan
+  cx?: number; cz?: number; cy?: number; gy?: number; cyaw?: number; croll?: number; sx?: number; sy?: number; live?: Mode }
+/** A vehicle on a timetable: its next stop times, and how far (seconds) it is from them while it catches up. */
+export interface Plan { agency: string; v: string; rows: Row[]; m: Mode; d?: number; off: number; at: number; p: number; s: number; out: boolean; far?: number; glide?: boolean }
+export function planned(agency: string, d: Vehicle): Item {
+  const plan: Plan = { agency, v: d.v, rows: rowsOf(d.g), m: d.m, d: d.d, off: 0, at: 0, p: -1, s: 0, out: false }
+  const text = (k: 0 | 1) => { const n = linesOf(agency).get(d.v); if (!n) return ''; const q = locate(n, plan.rows, Date.now() / 1000 + plan.off); return describe(agency, n, plan.rows[q?.row ?? 0], q, plan.m, plan.d)[k] }
+  return { id: d.id, x: 0, z: 0, color: '#ffffff', live: d.m, plan, get title() { return text(0) }, get sub() { return text(1) } }
+}
 const CUBE = new THREE.BoxGeometry(1, 1, 1).translate(0, .5, 0)
-interface Opt { stem?: boolean; max?: number; cap?: number; ghost?: boolean }
+interface Opt { stem?: boolean; max?: number; cap?: number; off?: boolean }
 interface Fleet { mesh: THREE.InstancedMesh; ghost?: THREE.InstancedMesh; liv: THREE.InstancedBufferAttribute; bod: THREE.InstancedBufferAttribute; n: number }
+const rgbs = new Map<string, [number, number, number]>(), rgb = (c: string) => { let v = rgbs.get(c); if (!v) rgbs.set(c, v = new THREE.Color(c).toArray() as [number, number, number]); return v }
 const turn = (a: number, b: number) => Math.atan2(Math.sin(b - a), Math.cos(b - a))
 export class Layer {
   group = new THREE.Group(); items = new Map<string, Item>(); on = true; status: { ok: boolean | null; t?: number; src?: string; err?: string } = { ok: null }
@@ -14,56 +23,71 @@ export class Layer {
   private m = new THREE.Matrix4(); private q = new THREE.Quaternion(); private e = new THREE.Euler(0, 0, 0, 'YXZ'); private p = new THREE.Vector3(); private s = new THREE.Vector3(); private hv = -1; private col = new THREE.Color()
   /** near: distance (m) at which icons start growing to stay visible. */
   constructor(public name: string, public label: string, public color: string, private near: number, private opt: Opt = {}) {
-    this.max = opt.max ?? 700
+    this.max = opt.max ?? 700; this.on = !opt.off
     const mk = (o: number) => { const mat = new THREE.MeshLambertMaterial({ transparent: o < 1, opacity: o })
       mat.onBeforeCompile = s => { s.fragmentShader = s.fragmentShader.replace('#include <opaque_fragment>', 'outgoingLight = max(outgoingLight, diffuseColor.rgb*.75);\n#include <opaque_fragment>') }
       const i = new THREE.InstancedMesh(CUBE, mat, this.max); i.frustumCulled = false; i.count = 0; i.renderOrder = 1; this.group.add(i); return i }
     this.cubes = mk(1); if (opt.stem) this.stems = mk(.35)
   }
-  private fleet(k: string) {
-    let f = this.fleets.get(k); if (f) return f
+  private fleet(k: string, ghost: boolean) {
+    const key = ghost ? k + '~' : k; let f = this.fleets.get(key); if (f) return f
     const n = this.max, g = model(k).clone(), liv = new THREE.InstancedBufferAttribute(new Float32Array(n * 3), 3), bod = new THREE.InstancedBufferAttribute(new Float32Array(n * 3), 3); g.setAttribute('liv', liv); g.setAttribute('bod', bod)
-    const mk = (ghost: boolean) => { const mat = vehicleMaterial(ghost), i = new THREE.InstancedMesh(g, mat, n); i.frustumCulled = false; i.renderOrder = ghost ? 3 : this.opt.ghost ? 4 : 1
-      // Draw the ghost before its own vehicle, so it is only ever hidden by terrain and buildings.
-      if (this.opt.ghost) mat.transparent = true; this.group.add(i); return i }
-    f = { mesh: mk(false), liv, bod, n: 0 }; if (this.opt.ghost) { f.ghost = mk(true); f.ghost.instanceMatrix = f.mesh.instanceMatrix } this.fleets.set(k, f); return f
+    const mk = (seen: boolean) => { const mat = vehicleMaterial(seen), i = new THREE.InstancedMesh(g, mat, n); i.frustumCulled = false; i.renderOrder = seen ? 3 : ghost ? 4 : 1
+      // Underground vehicles show faintly through whatever covers them; the solid one is there for open cuts and portals.
+      if (ghost) mat.transparent = true; this.group.add(i); return i }
+    f = { mesh: mk(false), liv, bod, n: 0 }; if (ghost) { f.ghost = mk(true); f.ghost.instanceMatrix = f.mesh.instanceMatrix } this.fleets.set(key, f); return f
   }
-  private put(k: string, i: Item) { const f = this.fleet(k); if (f.n >= this.max) return; f.mesh.setMatrixAt(f.n, this.m); this.col.set(i.color).toArray(f.liv.array, f.n * 3); this.col.set(i.body ?? '#eef1f3').toArray(f.bod.array, f.n * 3); f.n++ }
+  private put(k: string, i: Item, under = false) { const f = this.fleet(k, under); if (f.n >= this.max) return; f.mesh.setMatrixAt(f.n, this.m); f.liv.array.set(rgb(i.color), f.n * 3); f.bod.array.set(rgb(i.body ?? '#eef1f3'), f.n * 3); f.n++ }
   set(list: Item[]) {
     const nx = new Map<string, Item>()
     for (const i of list.slice(0, this.max)) { const o = this.items.get(i.id)
       if (o) { i.cx = o.cx; i.cz = o.cz; i.cy = o.cy; i.gy = o.gy; i.cyaw = o.cyaw; i.croll = o.croll
         if (i.roll === undefined && i.yaw !== undefined && o.yaw !== undefined && i.t0! > o.t0! + 500) i.roll = THREE.MathUtils.clamp(Math.atan(Math.hypot(i.vx ?? 0, i.vz ?? 0) * turn(o.yaw, i.yaw) / ((i.t0! - o.t0!) / 1000) / 9.81), -.6, .6)
-        if (i.path && o.path && o.path.length === i.path.length && o.path[0][0] === i.path[0][0]) { i.s = o.s; i.len = o.len; i.y0 = o.y0; i.y1 = o.y1 } }
+        if (i.plan && o.plan) this.follow(i.plan, o.plan) }
       nx.set(i.id, i) }
     this.items = nx; this.hv = -1
   }
-  /** Point and heading at arc length s along a path; extends straight past either end. */
-  private along(P: [number, number][], s: number): [number, number, number] {
-    if (P.length < 2) return [P[0][0], P[0][1] - s, 0]
-    let k = 0, l = Math.hypot(P[1][0] - P[0][0], P[1][1] - P[0][1]); while (k < P.length - 2 && s > l) { s -= l; k++; l = Math.hypot(P[k + 1][0] - P[k][0], P[k + 1][1] - P[k][1]) }
-    const dx = P[k + 1][0] - P[k][0], dz = P[k + 1][1] - P[k][1], u = s / (l || 1); return [P[k][0] + dx * u, P[k][1] + dz * u, Math.atan2(-dx, -dz)]
+  /** Carries a vehicle over to its new plan from where it is drawn now. */
+  private follow(a: Plan, b: Plan) {
+    const n = linesOf(a.agency).get(a.v), now = Date.now() / 1000; if (!n || a.v !== b.v || !b.out) return
+    const t = b.glide ? now + b.off : when(n, a.rows, b.p, b.s, now + b.off); if (t !== null) { a.off = t - now; a.at = now } a.p = b.p; a.s = b.s
   }
-  /** Track height: the median along the line, so trains glide over single tall or missing voxels. */
-  private level(w: World, P: [number, number][], s: number) { return [-60, -30, 0, 30, 60].map(o => { const [x, z] = this.along(P, s + o); return w.ground(x, z) }).sort((a, b) => a - b)[2] }
+  private budget = 0; private A: Pt = { x: 0, z: 0, dx: 0, dz: 0 }; private B: Pt = { x: 0, z: 0, dx: 0, dz: 0 }
+  /** Drawn surface under a line. Rails ride the median along the track, over odd voxels; streets take the lowest point across, under trees, and never climb an overpass. */
+  private level(w: World, sh: Shape, k: number, rail: number) {
+    if (sh.stamp[k] === w.version || sh.kind[k] === 1 || sh.kind[k] === 2 || (sh.stamp[k] >= 0 && this.budget <= 0)) return
+    this.budget--; sh.stamp[k] = w.version; const s = k * STEP, P = this.A, wide = rail >= 40, deck = sh.kind[k] === BRIDGE, h: number[] = []
+    for (const o of wide ? [-rail, -rail / 2, 0, rail / 2, rail] : [-10, 0, 10]) { sh.at(s + o, P); let y = deck ? w.deck(P.x, P.z, P.dx, P.dz) : wide ? w.ground(P.x, P.z) : w.height(P.x, P.z); if (!wide && !deck) for (const c of [-6, -3, 3, 6]) y = Math.min(y, w.height(P.x - P.dz * c, P.z + P.dx * c)); h.push(y) }
+    const y = h.sort((a, b) => a - b)[h.length >> 1]; sh.y[k] = deck || wide ? y : y > sh.base[k] + 6 ? sh.base[k] : Math.max(y, sh.base[k] - 6)
+  }
+  /** Draws a timetabled vehicle; false when it is not out. Its distance along the line is that of its middle, so it can turn back where it stands. */
+  private ride(i: Item, now: number, cam: THREE.Camera, w: World) {
+    const p = i.plan!; if (p.far && --p.far && p.out) return true      // out of sight: look again in a few frames
+    const L = linesOf(p.agency), n: Net | undefined = L.get(p.v), t = now / 1000; p.out = false; if (!n) return false
+    p.off = ease(p.off, p.at ? t - p.at : 0); p.at = t; const q = locate(n, p.rows, t + p.off); if (!q) return false
+    const r = p.rows[q.row], R = n.routes[r.r], K = KIND[R[3]], sh = L.shape(n.patterns[q.p][0]), A = this.A, B = this.B, y = (s: number) => sh.height(s, k => this.level(w, sh, k, K.rail)); sh.at(q.s, A); p.p = q.p; p.s = q.s; p.glide = !!q.glide; p.out = true
+    let gx = 0, gz = 0; if (q.glide) { const x = p.rows[q.row + 1]; L.shape(n.patterns[x.p][0]).at(n.patterns[x.p][2][0], B); gx = (B.x - A.x) * q.glide; gz = (B.z - A.z) * q.glide }
+    i.x = i.cx = A.x + gx; i.z = i.cz = A.z + gz; const H = w.ix.half; if (Math.abs(i.x) > H || Math.abs(i.z) > H) return p.out = false
+    i.cy = y(q.s); i.color = R[4]; i.model = R[3]; const d = Math.hypot(i.x - cam.position.x, i.cy - cam.position.y, i.z - cam.position.z)
+    if (d > K.far) { p.far = 4 + (Math.random() * 5 | 0); return true }
+    p.far = 0
+    const g = this.near ? Math.min(this.opt.cap ?? 1e9, Math.max(1, d / this.near)) : 1, pitch = (K.len + K.gap) * g, half = K.len * g * .4
+    for (let c = 0; c < K.cars; c++) {
+      const s = q.s + ((K.cars - 1) / 2 - c) * pitch; sh.at(s + half, A); sh.at(s - half, B); const dx = A.x - B.x, dz = A.z - B.z, l = Math.hypot(dx, dz) || 1, side = K.side * g, ya = y(s + half), yb = y(s - half)
+      // keep right, so vehicles in opposite directions pass each other
+      this.p.set((A.x + B.x) / 2 - dz / l * side + gx, (ya + yb) / 2, (A.z + B.z) / 2 + dx / l * side + gz); this.q.setFromEuler(this.e.set(THREE.MathUtils.clamp(Math.atan2(ya - yb, l), -.3, .3), Math.atan2(-dx, -dz), 0)); this.m.compose(this.p, this.q, this.s.setScalar(g)); this.put(R[3], i, sh.under(s))
+    }
+    return true
+  }
+  /** Vehicles out now, by how their position is known. */
+  modes() { const c = { s: 0, e: 0, l: 0, gps: 0 }; for (const i of this.items.values()) if (!i.plan) c.gps++; else if (i.plan.out) c[i.plan.m]++; return c }
   update(now: number, dt: number, cam: THREE.Camera, w: World) {
-    this.group.visible = this.on; if (!this.on) return
+    this.group.visible = this.on; if (!this.on) return; this.budget = 80
     const reground = this.hv !== w.version; this.hv = w.version; let n = 0, ns = 0; for (const f of this.fleets.values()) f.n = 0
     const grow = (d: number) => this.near ? Math.min(this.opt.cap ?? 1e9, Math.max(1, d / this.near)) : 1
     for (const i of this.items.values()) {
       const age = Math.min(60, (now - (i.t0 ?? now)) / 1000); let top = 4
-      if (i.path) {
-        i.len ??= i.path.slice(1).reduce((a, b, k) => a + Math.hypot(b[0] - i.path![k][0], b[1] - i.path![k][1]), 0)
-        const to = Math.min(1, i.f! + (i.dur ? age / i.dur : 0)) * i.len; i.s = i.s === undefined || Math.abs(i.s - to) > 3000 ? to : i.s + (to - i.s) * (1 - Math.exp(-dt * 1.2))
-        const E = i.path[i.path.length - 1]; if (i.y0 === undefined || reground) { i.y0 = w.height(...i.path[0]); i.y1 = w.height(...E) }
-        const [hx, hz] = this.along(i.path, i.s), d = Math.hypot(hx - cam.position.x, cam.position.y, hz - cam.position.z), g = grow(d), pitch = 21.9 * g
-        for (let c = 0; c < (i.cars ?? 1); c++) {
-          const s = i.s - (c + .5) * pitch, [x, z, yaw] = this.along(i.path, s), grade = i.y0! + (i.y1! - i.y0!) * THREE.MathUtils.clamp(s / (i.len || 1), 0, 1)
-          // hills are tunnelled through, not climbed; subways and the Transbay Tube run below ground
-          const y = i.under === 2 ? Math.min(-14, grade - 14) : i.under ? grade - 15 : Math.min(this.level(w, i.path, s), grade + 14)
-          // keep right, so trains in opposite directions pass each other
-          const side = 2.4 * g; this.m.compose(this.p.set(x + Math.cos(yaw) * side, y, z - Math.sin(yaw) * side), this.q.setFromAxisAngle(THREE.Object3D.DEFAULT_UP, yaw), this.s.setScalar(g)); this.put(i.model!, i); if (c === 0) { i.cx = x; i.cz = z; i.cy = y }
-        }
+      if (i.plan) { if (!this.ride(i, now, cam, w) || i.plan.far) { i.sx = 9; continue }
       } else {
         const x = i.x + (i.vx ?? 0) * age, z = i.z + (i.vz ?? 0) * age, e = i.cx === undefined || Math.hypot(i.cx - x, i.cz! - z) > 4000 ? 1 : 1 - Math.exp(-dt * 1.5)
         i.cx = (i.cx ?? x) + (x - (i.cx ?? x)) * e; i.cz = (i.cz ?? z) + (z - (i.cz ?? z)) * e; i.cyaw = (i.cyaw ?? i.yaw ?? 0) + turn(i.cyaw ?? i.yaw ?? 0, i.yaw ?? 0) * e; i.croll = (i.croll ?? 0) + ((i.roll ?? 0) - (i.croll ?? 0)) * Math.min(1, dt)
@@ -76,9 +100,9 @@ export class Layer {
         top *= g
         if (this.stems && air) { const t = Math.max(.6, d / 1400); this.m.makeScale(t, Math.max(.1, i.cy - i.gy), t).setPosition(i.cx, i.gy, i.cz); this.stems.setMatrixAt(ns, this.m); this.stems.setColorAt(ns++, this.col.set(this.color)) }
       }
-      const v = this.p.set(i.cx!, i.cy! + (i.model ? 0 : top * .5), i.cz!).project(cam); i.sx = v.z < 1 && v.z > -1 ? v.x : 9; i.sy = v.y
+      const v = this.p.set(i.cx!, i.cy! + (i.model || i.plan ? 0 : top * .5), i.cz!).project(cam); i.sx = v.z < 1 && v.z > -1 ? v.x : 9; i.sy = v.y
     }
     for (const [m, c] of [[this.cubes, n], [this.stems, ns]] as const) if (m) { m.count = c; m.instanceMatrix.needsUpdate = true; if (m.instanceColor) m.instanceColor.needsUpdate = true }
-    for (const f of this.fleets.values()) { f.mesh.count = f.n; if (f.ghost) f.ghost.count = f.n; f.mesh.instanceMatrix.needsUpdate = f.liv.needsUpdate = f.bod.needsUpdate = true }
+    for (const f of this.fleets.values()) { f.mesh.count = f.n; if (f.ghost) f.ghost.count = f.n; for (const a of [f.mesh.instanceMatrix, f.liv, f.bod]) { a.clearUpdateRanges(); if (f.n) { a.addUpdateRange(0, f.n * a.itemSize); a.needsUpdate = true } } }
   }
 }

@@ -2,6 +2,7 @@
 // shape, so adding an alternative means adding one entry under `providers`.
 import gtfs from 'gtfs-realtime-bindings'
 import { pollBart } from './bart.mjs'
+import { load, merge, vehicles, xz } from './transit.mjs'
 import { tide, currents, ocean } from './ocean.mjs'
 const BB = { lo0: -122.887, lo1: -121.397, la0: 37.102, la1: 38.28 }
 const inside = (lo, la) => lo > BB.lo0 && lo < BB.lo1 && la > BB.la0 && la < BB.la1
@@ -14,8 +15,10 @@ const json = async u => (await get(u)).json()
 const readsb = list => list.filter(a => a.lat && inside(a.lon, a.lat)).map(a => ({
   id: a.hex, p: [a.lon, a.lat], alt: a.alt_baro === 'ground' ? 0 : a.alt_geom != null ? a.alt_geom * .3048 + 32 : (a.alt_baro ?? 0) * .3048, ground: a.alt_baro === 'ground', gs: (a.gs ?? 0) * .5144, trk: a.track ?? a.true_heading ?? 0,
   vs: (a.baro_rate ?? 0) * .00508, call: a.flight?.trim() || a.r || a.hex, type: a.t, cat: a.category, roll: a.roll, age: a.seen_pos ?? 0 }))
-const muni = async key => gtfs.transit_realtime.FeedMessage.decode(new Uint8Array(await (await get(`https://api.511.org/transit/vehiclepositions?agency=SF&api_key=${key}`)).arrayBuffer())).entity
-  .filter(e => e.vehicle?.position).map(({ id, vehicle: v }) => ({ id, p: [v.position.longitude, v.position.latitude], trk: v.position.bearing ?? 0, gs: v.position.speed ?? 0, line: v.trip?.routeId ?? '' }))
+export const muniLive = (bytes, now, net = load('muni')) => merge(net, now, gtfs.transit_realtime.FeedMessage.decode(new Uint8Array(bytes)).entity.filter(e => e.vehicle?.position).map(({ id, vehicle: v }) => { const p = [v.position.longitude, v.position.latitude], [x, z] = xz(...p)
+  return { id, p, x, z, trk: v.position.bearing ?? 0, gs: v.position.speed ?? 0, line: v.trip?.routeId ?? '', trip: v.trip?.tripId, at: Number(v.timestamp ?? 0) || now } }))
+const muni = async key => muniLive(await (await get(`https://api.511.org/transit/vehiclepositions?agency=SF&api_key=${key}`)).arrayBuffer(), Date.now() / 1000)
+const timetable = a => async () => vehicles(load(a), Date.now() / 1000), PLAN = 'Scheduled positions from the published timetable, not live'
 const nws = async () => {
   const st = ['KSFO', 'KOAK', 'KSJC', 'KHAF', 'KAPC', 'KLVK', 'KCCR'], r = await Promise.allSettled(st.map(s => json(`https://api.weather.gov/stations/${s}/observations/latest`)))
   const out = r.flatMap((x, i) => x.status !== 'fulfilled' ? [] : [(({ properties: o, geometry: g }) => ({ id: st[i].slice(1), p: g.coordinates, text: o.textDescription, temp: o.temperature.value, wind: o.windSpeed.value, dir: o.windDirection.value,
@@ -36,8 +39,14 @@ export const DATASETS = {
     adsbfi: { name: 'adsb.fi', url: 'https://adsb.fi', every: 8, run: async () => readsb((await json('https://opendata.adsb.fi/api/v2/lat/37.7/lon/-122.14/dist/50')).aircraft) },
     opensky: { name: 'OpenSky Network', url: 'https://opensky-network.org', every: 240, note: 'Free tier allows about one update every 4 minutes, and has no aircraft types', run: async () => ((await json(`https://opensky-network.org/api/states/all?lamin=${BB.la0}&lomin=${BB.lo0}&lamax=${BB.la1}&lomax=${BB.lo1}`)).states ?? []).filter(s => s[6]).map(s => ({
       id: s[0], p: [s[5], s[6]], alt: s[8] ? 0 : s[13] != null ? s[13] + 32 : s[7] ?? 0, ground: s[8], gs: s[9] ?? 0, trk: s[10] ?? 0, vs: s[11] ?? 0, call: s[1]?.trim() || s[0], age: Math.max(0, Date.now() / 1000 - (s[3] ?? s[4])) })) } } },
-  bart: { label: 'BART trains', what: 'Predicted arrivals, used to estimate where each train is', providers: { bart: { name: 'BART GTFS-Realtime', url: 'https://www.bart.gov/schedules/developers/gtfs-realtime', every: 20, note: 'Positions are estimated; BART publishes no train GPS', run: () => pollBart(get) } } },
-  muni: { label: 'Muni', what: 'GPS position of every bus, light rail and cable car', providers: { sf511: { name: '511 SF Bay', url: 'https://511.org/open-data/token', every: 90, env: 'KEY_511', run: muni } } },
+  bart: { label: 'BART trains', what: 'Where each train should be, by its predicted arrivals or its timetable', providers: {
+    bart: { name: 'BART GTFS-Realtime', url: 'https://www.bart.gov/schedules/developers/gtfs-realtime', every: 20, note: 'Positions are estimated from predicted arrivals; BART publishes no train GPS. The Oakland Airport shuttle is scheduled only', run: () => pollBart(get) },
+    timetable: { name: 'BART timetable', url: 'https://www.bart.gov/schedules/developers/gtfs', every: 60, note: PLAN, run: timetable('bart') } } },
+  muni: { label: 'Muni', what: 'Every bus, light rail train, streetcar and cable car', providers: {
+    sf511: { name: '511 SF Bay (live)', url: 'https://511.org/open-data/token', every: 90, env: 'KEY_511', note: 'Placed by GPS, then moved by the timetable until the next report. Vehicles with no report are scheduled', run: muni },
+    timetable: { name: 'SFMTA timetable', url: 'https://www.sfmta.com/reports/gtfs-transit-data', every: 60, note: PLAN + '. Reproduced with permission granted by the City and County of San Francisco', run: timetable('muni') } } },
+  caltrain: { label: 'Caltrain', what: 'Every train between San Francisco, San Jose and Gilroy', providers: { timetable: { name: 'Caltrain timetable', url: 'https://www.caltrain.com/developer-resources', every: 60, note: PLAN, run: timetable('caltrain') } } },
+  vta: { label: 'VTA', what: 'Buses and light rail in Santa Clara County', providers: { timetable: { name: 'VTA timetable', url: 'https://gtfs.vta.org', every: 60, note: PLAN, run: timetable('vta') } } },
   bikes: { label: 'Bike docks', what: 'Bikes and open docks at each station', providers: { lyft: { name: 'Bay Wheels GBFS', url: 'https://www.lyft.com/bikes/bay-wheels/system-data', every: 60, run: async () => {
     stations ??= Object.fromEntries((await json('https://gbfs.lyft.com/gbfs/2.3/bay/en/station_information.json')).data.stations.map(s => [s.station_id, s]))
     return (await json('https://gbfs.lyft.com/gbfs/2.3/bay/en/station_status.json')).data.stations.filter(s => stations[s.station_id]).map(s => { const i = stations[s.station_id]; return { id: s.station_id, p: [i.lon, i.lat], name: i.name, bikes: s.num_bikes_available, e: s.num_ebikes_available ?? 0, docks: s.num_docks_available } }) } } } },

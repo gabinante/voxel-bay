@@ -106,6 +106,21 @@ def fill_ground(g, have, coarse):
     v, w = lev[-1]; cg = np.asarray(Image.fromarray(coarse.astype(np.float32)).resize(v.shape[::-1], Image.BILINEAR)); est = np.where(w > 0, v / np.maximum(w, 1e-6), cg)
     for v, w in lev[-2::-1]: est = np.asarray(Image.fromarray(est.astype(np.float32)).resize(v.shape[::-1], Image.BILINEAR)); est = np.where(w > 0, v / np.maximum(w, 1e-6), est)
     return est
+def write_tiles(key, own, grid, fl):
+    """Write tiles for levels 0-2 from 1 m arrays with their margin. Returns the 8 m grids, without margin, and the tile index."""
+    index = {}
+    for L in range(4):
+        if L: grid = tilefmt.down(grid)
+        if L == 3: break
+        c, m = 1 << L, M >> L; f = tilefmt.collapse(fl, L) if len(fl) else fl
+        if len(f): f[:, 0] -= m; f[:, 2] -= m
+        for tj in range(SB // c // 128):
+            for ti in range(SB // c // 128):
+                if not own[tj * 128 * c // BL, ti * 128 * c // BL]: continue
+                s = (slice(m + tj * 128 - 1, m + tj * 128 + 129), slice(m + ti * 128 - 1, m + ti * 128 + 129)); F = None
+                if len(f): F = f[(f[:, 0] // 128 == ti) & (f[:, 2] // 128 == tj)].copy(); F[:, 0] %= 128; F[:, 2] %= 128
+                tx, tz = (key[0] + HALF) // (128 * c) + ti, (key[1] + HALF) // (128 * c) + tj; index[f"{L}/{tx}_{tz}"] = tilefmt.write(L, tx, tz, *(grid[k][s] for k in ("top", "rgb", "kind")), F)
+    m = M // 8; s = slice(m, m + SB // 8); return {k: v[s, s] for k, v in grid.items()}, index
 def block(key, blocks, sets, foot_wkb, foot_h, water_wkb, coarse):
     if shutil.disk_usage(ROOT).free < 25e9: raise RuntimeError("stopped: under 25 GB of disk left")
     t0 = time.time(); X0, Z0 = key[0] - M, key[1] - M; n = SB + 2 * M; mb = 0
@@ -152,23 +167,13 @@ def block(key, blocks, sets, foot_wkb, foot_h, water_wkb, coarse):
         fi, fh = np.concatenate(FI), np.concatenate(FH); k = np.unique(fi * 700 + np.clip(fh, 0, 699).astype(np.int64)); cell, iy = k // 700, k % 700
         lab, cnt = ndi.label(ndi.binary_dilation(np.bincount(cell, minlength=n * n).reshape(n, n) > 0, iterations=2)); L = lab.ravel()[cell]; keep = np.bincount(L, minlength=cnt + 1)[L] >= 150; cell, iy = cell[keep], iy[keep]
         iz, ix = cell // n, cell % n; col = rgb[iz, ix].astype(np.int32); col[col.sum(1) < 210] = (150, 154, 158); fl = np.column_stack([ix, iy, iz, col]).astype(np.int32)
-    grid = dict(top=top.astype(np.int16), rgb=rgb, kind=kind); index = {}; own = np.zeros((SB // BL, SB // BL), bool)
+    own = np.zeros((SB // BL, SB // BL), bool)
     for x, z in blocks: own[(z - key[1]) // BL, (x - key[0]) // BL] = True
-    for L in range(4):
-        if L: grid = tilefmt.down(grid)
-        if L == 3: break
-        c, m = 1 << L, M >> L; f = tilefmt.collapse(fl, L) if len(fl) else fl
-        if len(f): f[:, 0] -= m; f[:, 2] -= m
-        for tj in range(SB // c // 128):
-            for ti in range(SB // c // 128):
-                if not own[tj * 128 * c // BL, ti * 128 * c // BL]: continue
-                s = (slice(m + tj * 128 - 1, m + tj * 128 + 129), slice(m + ti * 128 - 1, m + ti * 128 + 129)); F = None
-                if len(f): F = f[(f[:, 0] // 128 == ti) & (f[:, 2] // 128 == tj)].copy(); F[:, 0] %= 128; F[:, 2] %= 128
-                tx, tz = (key[0] + HALF) // (128 * c) + ti, (key[1] + HALF) // (128 * c) + tj; index[f"{L}/{tx}_{tz}"] = tilefmt.write(L, tx, tz, *(grid[k][s] for k in ("top", "rgb", "kind")), F)
-    m = M // 8; s = slice(m, m + SB // 8); fl = fl[(fl[:, 0] >= M) & (fl[:, 0] < M + SB) & (fl[:, 2] >= M) & (fl[:, 2] < M + SB)]; fl = fl[own[(fl[:, 2] - M) // BL, (fl[:, 0] - M) // BL]] if len(fl) else fl
+    g8, index = write_tiles(key, own, dict(top=top.astype(np.int16), rgb=rgb, kind=kind), fl)
+    fl = fl[(fl[:, 0] >= M) & (fl[:, 0] < M + SB) & (fl[:, 2] >= M) & (fl[:, 2] < M + SB)]; fl = fl[own[(fl[:, 2] - M) // BL, (fl[:, 0] - M) // BL]] if len(fl) else fl
     HI.mkdir(parents=True, exist_ok=True); name = f"{key[0]}_{key[1]}"; tmp = HI / f"{name}.part.npz"
     # 1 m grids are kept so tiles can be restyled without downloading again
-    np.savez_compressed(tmp, top=top.astype(np.int16), ground=G, kind=kind, fl=fl, own=own, top8=grid["top"][s, s], kind8=grid["kind"][s, s], rgb8=grid["rgb"][s, s], index=json.dumps(index)); tmp.rename(HI / f"{name}.npz")
+    np.savez_compressed(tmp, top=top.astype(np.int16), ground=G, kind=kind, fl=fl, own=own, top8=g8["top"], kind8=g8["kind"], rgb8=g8["rgb"], index=json.dumps(index)); tmp.rename(HI / f"{name}.npz")
     return dict(key=key, blocks=len(blocks), mb=round(mb), sec=round(time.time() - t0), measured=round(meas, 3), nolidar=round(float((gap & want).sum() / max(1, (want & ~sea).sum())), 3), floats=len(fl), sets=[u.split("_CA_")[-1][:24] for u in used])
 def tasks(P):
     import duckdb

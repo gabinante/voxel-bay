@@ -7,5 +7,6 @@ pillow
 duckdb
 shapely
 scipy
+rasterio
 urllib3
 certifi
