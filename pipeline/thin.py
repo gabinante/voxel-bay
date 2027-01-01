@@ -9,7 +9,7 @@ import json, time
 import numpy as np
 from scipy import ndimage as ndi
 from geo import *
-from tilefmt import OUT, T, collapse, down, read, write
+from tilefmt import OUT, T, collapse, down, publish, read, write
 LV = range(1, 6); M = 16
 def poles(top, ground, kind):
     """Columns under 3 m wide, over 6 m tall (4 m on roofs) and clear of everything within 3 m. Returns the mask and the surface without them."""
@@ -52,14 +52,16 @@ def both(grid, solid, ground, rgb, ok, x0, z0, core):
 def wide(f): f = f.reshape(-1, 7 if f.shape[-1] == 7 else 6); return f if f.shape[1] == 7 else np.column_stack([f, np.zeros(len(f), f.dtype)])
 def sources():
     """What roads.py saved of San Francisco and of every super-block, in world-grid metres: fl hangs at every level, land (bridge decks) only at levels 1 and 2."""
-    for p in [ROOT / "data/grid/thin_sf.npz", *sorted((ROOT / "data/grid/roads").glob("*_*[0-9].npz"))]:
+    for p in [DATA / "grid/thin_sf.npz", *sorted((DATA / "grid/roads").glob("*_*[0-9].npz"))]:
         if not p.exists(): continue
         d = np.load(p); o = [0] * 7
         if p.stem != "thin_sf": x, z = map(int, p.stem.split("_")); o = [x + HALF - M, 0, z + HALF - M, 0, 0, 0, 0]
         yield {k: wide(d[k]) + o for k in ("fl", "land")} | {k: d[k] for k in ("runs_near", "runs_far", *(f"c{L}" for L in LV))}
 def patch(index, only=None):
     """Write the thin structures into levels 1 to 5; only: the tiles to do, by level."""
-    t0 = time.time(); S = list(sources()); cat = lambda k: np.concatenate([d[k] for d in S]).astype(np.int32); sea, land = cat("fl"), cat("land"); fl = np.concatenate([sea, land]); runs = cat("runs_near")
+    t0 = time.time(); S = list(sources())
+    if not S: return
+    cat = lambda k: np.concatenate([d[k] for d in S]).astype(np.int32); sea, land = cat("fl"), cat("land"); fl = np.concatenate([sea, land]); runs = cat("runs_near")
     print(f"thin: {len(runs)} poles, {len(fl)} hanging voxels, {time.time()-t0:.0f}s", flush=True)
     for L in LV:
         f, d = split(*((fl, runs) if L in NEAR else (sea, cat("runs_far"))), L); w = 7 + min(L, 3); c = cat(f"c{L}"); n = 0
@@ -77,4 +79,4 @@ def patch(index, only=None):
         print(f"thin: level {L}, {len(f)} blocks, {len(d)} runs, {n} tiles, {time.time()-t0:.0f}s", flush=True)
 if __name__ == "__main__":
     p = OUT / "index.json"; j = json.loads(p.read_text()); ix = {int(k): v for k, v in j["levels"].items()}; patch(ix)
-    j["levels"] = ix; q = OUT / "index.part"; q.write_text(json.dumps(j, separators=(",", ":"))); q.rename(p)
+    publish(ix)

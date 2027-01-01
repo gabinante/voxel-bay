@@ -1,10 +1,9 @@
 <!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 8 8'%3E%3Cpath fill='%23ff6a45' d='M1 3h2v5H1zM3 0h2v8H3zM5 4h2v4H5z'/%3E%3C/svg%3E"><title>Voxel Bay</title><link rel="preload" href="/tiles/index.json" as="fetch" crossorigin><link rel="stylesheet" href="/src/style.css"></head><body>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 8 8'%3E%3Cpath fill='%23ff6a45' d='M1 3h2v5H1zM3 0h2v8H3zM5 4h2v4H5z'/%3E%3C/svg%3E"><title>Voxel Bay</title><link rel="preload" href="/tiles/root.json" as="fetch" crossorigin><link rel="preload" href="/api/region" as="fetch" crossorigin><link rel="stylesheet" href="/src/style.css"></head><body>
 <canvas id="c" aria-label="3D voxel map of the San Francisco Bay Area"></canvas><img id="last" alt="" hidden>
 <script>{ const s = sessionStorage.getItem('last'); if (s) { const i = document.getElementById('last'); i.src = s; i.hidden = false } }</script>
 <header><h1>Voxel Bay</h1><p id="clock"></p><div id="wx"></div></header>
-<form id="search" role="search"><input id="q" type="text" role="combobox" aria-label="Search streets and places" aria-expanded="false" aria-controls="hits" aria-autocomplete="list" placeholder="Search streets and places" autocomplete="off" autocapitalize="off" spellcheck="false" enterkeyhint="search" maxlength="80"><kbd aria-hidden="true">/</kbd><ul id="hits" role="listbox" aria-label="Results" hidden></ul><p role="status"></p></form>
-<nav id="places" aria-label="Jump to"></nav>
+<form id="search" role="search"><input id="q" type="text" role="combobox" aria-label="Search streets and places" aria-expanded="false" aria-controls="hits" aria-autocomplete="list" placeholder="Search streets and places" autocomplete="off" autocapitalize="off" spellcheck="false" enterkeyhint="search" maxlength="80"><kbd aria-hidden="true">/</kbd><ul id="hits" role="listbox" aria-label="Places" hidden></ul><p role="status"></p></form>
 <section id="camera" aria-label="Camera"></section>
 <aside><h2>Live layers</h2><div id="layers"></div>
 <div class="row"><span>Light</span><div class="seg" id="light" role="group" aria-label="Light"><button data-v="live" aria-pressed="true">Now</button><button data-v="day">Day</button><button data-v="dusk">Sunset</button><button data-v="night">Night</button></div></div>

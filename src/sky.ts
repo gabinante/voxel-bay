@@ -9,7 +9,7 @@ export function sunDir(ms: number, lon = -122.42, lat = 37.77) {
 const CELL = 220, RANGE = 20000, MAX = 27000
 export class Sky {
   private pre: THREE.InstancedMesh; private alpha = { value: 0 }
-  dome: THREE.Mesh; clouds: THREE.InstancedMesh; cover = 0; base = 600; wind = new THREE.Vector2(); vis = 16000; private off = new THREE.Vector2(); private key = ''
+  dome: THREE.Mesh; clouds: THREE.InstancedMesh; cover = 0; base = 600; wind = new THREE.Vector2(); vis = 16000; private haze = 1 / 70000; private off = new THREE.Vector2(); private key = ''
   constructor() {
     this.dome = new THREE.Mesh(new THREE.SphereGeometry(1, 48, 24), new THREE.ShaderMaterial({ side: THREE.BackSide, depthWrite: false, depthTest: false, uniforms: { ...U, uTop: { value: new THREE.Color() } },
       vertexShader: `varying vec3 d; void main(){ d=position; vec4 p=projectionMatrix*mat4(mat3(viewMatrix))*vec4(position,1.); gl_Position=vec4(p.xy,0.,p.w); }`,
@@ -26,8 +26,8 @@ export class Sky {
     this.pre.instanceMatrix = this.clouds.instanceMatrix; this.clouds.add(this.pre)
     for (const [m, o] of [[this.pre, 5], [this.clouds, 6]] as const) { m.frustumCulled = false; m.count = 0; m.renderOrder = o }
   }
-  light(ms: number) {
-    const s = sunDir(ms), y = s.y, day = THREE.MathUtils.smoothstep(y, -.1, .2), gold = Math.exp(-((y / .16) ** 2)), oc = this.cover, C = (r: number, g: number, b: number) => new THREE.Color(r, g, b)
+  light(ms: number, lon: number, lat: number) {
+    const s = sunDir(ms, lon, lat), y = s.y, day = THREE.MathUtils.smoothstep(y, -.1, .2), gold = Math.exp(-((y / .16) ** 2)), oc = this.cover, C = (r: number, g: number, b: number) => new THREE.Color(r, g, b)
     U.uSun.value.copy(s); U.uNight.value = 1 - THREE.MathUtils.smoothstep(y, -.12, .04)
     U.uSunCol.value.copy(C(1.75, 1.6, 1.36)).lerp(C(2.1, .95, .4), gold).multiplyScalar(THREE.MathUtils.smoothstep(y, -.02, .12) * (1 - oc * .75))
     const grey = C(.62, .66, .7).multiplyScalar(Math.max(day, .03))
@@ -36,11 +36,13 @@ export class Sky {
     U.uFog.value.copy(C(.018, .026, .05)).lerp(C(.55, .68, .82), day).lerp(C(.85, .42, .22), gold * .45 * (day > .02 ? 1 : 0)).lerp(grey, oc * .5)
     ;(this.dome.material as THREE.ShaderMaterial).uniforms.uTop.value.copy(C(.004, .008, .022)).lerp(C(.09, .24, .58), day).lerp(grey, oc * .6)
     // Stations report 10 statute miles as "10 or more", so treat that as clear air.
-    U.uFogD.value = this.vis >= 15000 ? 1 / 70000 : 1.2 / Math.max(this.vis, 200)
+    this.haze = this.vis >= 15000 ? 1 / 70000 : 1.2 / Math.max(this.vis, 200)
   }
   update(dt: number, cam: THREE.Vector3) {
     this.off.addScaledVector(this.wind, dt)
     // Clouds are for looking up at. From above they disappear so the map stays readable.
+    // one station's fog says nothing about a whole region: it thins out as the view widens
+    const wide = THREE.MathUtils.smoothstep(cam.y, 5000, 18000); U.uFogD.value = this.haze + (Math.min(this.haze, 1 / 70000) - this.haze) * wide
     const above = THREE.MathUtils.smoothstep(cam.y, this.base - 300, this.base + 100); this.alpha.value += (.34 * (1 - above) - this.alpha.value) * Math.min(1, dt * 4)
     ;(this.clouds.material as THREE.Material).visible = (this.pre.material as THREE.Material).visible = this.alpha.value > .004
     const R = Math.floor(RANGE / CELL), gx = Math.floor((cam.x - this.off.x) / CELL), gz = Math.floor((cam.z - this.off.y) / CELL), k = `${gx >> 3},${gz >> 3},${this.cover},${this.base}`

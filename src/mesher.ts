@@ -29,12 +29,23 @@ function wallAngle(h: Int32Array, x0: number, z0: number, d0: number, lvl: numbe
   if (l < 2 || (nx * DX[d0] + nz * DZ[d0]) / l < .05) return 0
   const q = (Math.round(Math.atan2(nz, nx) / (Math.PI / 24)) + 48) % 48; return q === d0 * 12 ? 0 : 1 + q
 }
+/** The columns of a tile; the layout is described in pipeline/tiles.py. */
+function unpack(buf: ArrayBuffer) {
+  const v = new DataView(buf), n = v.getUint32(0, true); if (n !== 0xFFFFFFFE) return { nf: n, top: new Int16Array(buf, 4, NN), rgb: new Uint8Array(buf, 4 + NN * 2, NN * 3), kind: new Uint8Array(buf, 4 + NN * 5, NN), o0: 4 + NN * 6 }
+  const b = new Uint8Array(buf, 8), top = new Int16Array(NN), rgb = new Uint8Array(NN * 3), kind = b.slice(NN * 2, NN * 3), M = N / 2, hue = [new Int8Array(M * M), new Int8Array(M * M)]
+  for (let q = 0; q < 2; q++) for (let j = 0; j < M; j++) for (let i = 0, a = 0; i < M; i++) hue[q][j * M + i] = a = a + b[NN * 4 + (q * M + j) * M + i] << 24 >> 24
+  const fit = (c: number) => c < 0 ? 0 : c > 255 ? 255 : c
+  for (let j = 0; j < N; j++) for (let i = 0, t = 0, g = 0; i < N; i++) {
+    const o = j * N + i, z = b[o] | b[NN + o] << 8; top[o] = t += z >> 1 ^ -(z & 1); g = g + b[NN * 3 + o] & 255; if (kind[o] === 1 || kind[o] === 5) continue
+    const c = g * 4 + 2, h = (j >> 1) * M + (i >> 1); rgb[o] = fit(c + hue[0][h] * 4); rgb[NN + o] = c; rgb[2 * NN + o] = fit(c + hue[1][h] * 4)
+  }
+  return { nf: v.getUint32(4, true), top, rgb, kind, o0: 8 + NN * 4 + M * M * 2 }
+}
 self.onmessage = async (e: MessageEvent<{ id: string; url: string; cell: number }>) => {
   const { id, url, cell } = e.data
   try {
     const r = await fetch(url); if (!r.ok) throw Error(String(r.status))
-    const buf = await r.arrayBuffer(), nf = new DataView(buf).getUint32(0, true)
-    const top = new Int16Array(buf, 4, NN), rgb = new Uint8Array(buf, 4 + NN * 2, NN * 3), kind = new Uint8Array(buf, 4 + NN * 5, NN)
+    const buf = await r.arrayBuffer(), { nf, top, rgb, kind, o0 } = unpack(buf)
     const wide = cell < 1 ? 2 : 1, step = Math.min(cell, 4) * 10, h = new Int32Array(NN)
     for (let i = 0; i < NN; i++) h[i] = kind[i] === 1 ? 0 : Math.max(1, Math.round(top[i] / step)) * step
     let cap = 60000, n = 0, A = new Uint16Array(cap * 4), B = new Uint8Array(cap * 4)
@@ -62,7 +73,7 @@ self.onmessage = async (e: MessageEvent<{ id: string; url: string; cell: number 
     }
     let hang: Uint32Array | undefined      // tops of hanging voxels, sorted: (z << 7 | x) << 16 | top in cells
     if (nf) {
-      const o0 = 4 + NN * 6, f8 = new Uint8Array(buf, o0, nf * 8), at = (o: number) => f8[o] | f8[o + 1] << 8 | (f8[o + 2] | f8[o + 3] << 8) << 16
+      const f8 = new Uint8Array(buf, o0, nf * 8), at = (o: number) => f8[o] | f8[o + 1] << 8 | (f8[o + 2] | f8[o + 3] << 8) << 16
       const has = new Map<number, number>(); for (let o = 0; o < f8.length; o += 8) has.set(at(o), o)
       hang = Uint32Array.from([...has.keys()].filter(v => !has.has(v + 65536)), v => (((v >>> 8 & 127) << 7 | v & 127) << 16 | (v >>> 16) + 1) >>> 0).sort()
       const c = cell * 10, SX = [1, -1, 0, 0], SZ = [0, 0, 1, -1], same = (a: number, b: number) => f8[a + 4] === f8[b + 4] && f8[a + 5] === f8[b + 5] && f8[a + 6] === f8[b + 6] && f8[a + 7] === f8[b + 7]
@@ -80,7 +91,7 @@ self.onmessage = async (e: MessageEvent<{ id: string; url: string; cell: number 
       }
     }
     // Coarse levels: thin structures at true size, as vertical runs.
-    const o1 = 4 + NN * 6 + nf * 8, nt = buf.byteLength - o1 >> 3
+    const o1 = o0 + nf * 8, nt = buf.byteLength - o1 >> 3
     if (nt) {
       const dv = new DataView(buf, o1), u = Math.max(1, cell / 8), per = cell / u, at = (x: number, z: number, y: number) => (y * 1024 + z) * 1024 + x, has = new Set<number>()
       const run = (i: number) => { const w = dv.getUint32(i * 8, true); return [w & 1023, w >>> 10 & 1023, w >>> 20, dv.getUint8(i * 8 + 7)] }

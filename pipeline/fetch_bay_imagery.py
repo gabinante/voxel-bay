@@ -7,7 +7,14 @@ from geo import *
 Z = 14; W = 2 * math.pi * 6378137; S = W / 2 ** Z
 x0, y0, x1, y1 = merc_bbox(BAY["x0"], BAY["z0"], BAY["size"])
 i0, i1 = int((x0 + W / 2) // S), int((x1 + W / 2) // S); j0, j1 = int((W / 2 - y1) // S), int((W / 2 - y0) // S)
-D = RAW / "basemap"; D.mkdir(exist_ok=True)
+if SPEC.get("imagery") == "satellite":
+    import globe
+    def part(a): i, j = a; return a, globe.satellite(merc_bbox(-HALF + i * 16384, -HALF + j * 16384, 16384), 2048)
+    big = np.zeros((16384, 16384, 3), np.uint8)
+    with ThreadPoolExecutor(6) as ex:
+        for (i, j), v in ex.map(part, [(i, j) for j in range(8) for i in range(8)]): big[j * 2048:(j + 1) * 2048, i * 2048:(i + 1) * 2048] = v
+    RAW.mkdir(parents=True, exist_ok=True); np.save(RAW / "bay_rgb.npy", big); print("black", (big.max(-1) == 0).mean()); sys.exit()
+D = RAW / "basemap"; D.mkdir(exist_ok=True, parents=True)
 def get(a):
     i, j = a; f = D / f"{i}_{j}.jpg"
     for t in range(5):

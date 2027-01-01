@@ -1,4 +1,5 @@
 // Adapted from Warsaw/Portland in voxels, (c) 2026 Piotr Migdał, MIT (window shares and their use, lamp pool falloff)
+import { BASE } from './region'
 import * as THREE from 'three'
 /** Built by pipeline/lights.py. Lamp sources: 0 city inventory, 1 mapped in OpenStreetMap, 2 inferred along streets. */
 export interface NightMeta { built: string; lamps: { inventory: number; mapped: number; inferred: number }; sources: Record<string, { name: string; url: string; terms: string; fetched: string; edited: string | null; lamps: number; colour_known: number; brightness_known: number }> }
@@ -52,7 +53,7 @@ export class Night {
   private async load() {
     this.state = 1
     try {
-      const [r, m] = await Promise.all([fetch('/api/night.bin'), fetch('/api/night.json')]); if (!r.ok || !m.ok) throw Error(`HTTP ${r.status}, ${m.status}`)
+      const [r, m] = await Promise.all([fetch(`${BASE}/api/night.bin`), fetch(`${BASE}/api/night.json`)]); if (!r.ok || !m.ok) throw Error(`HTTP ${r.status}, ${m.status}`)
       const b = await r.arrayBuffer(); this.meta = await m.json(); const [n, k] = new Uint32Array(b, 0, 2); let o = 8
       const u16 = (c: number) => { const a = new Uint16Array(b, o, c); o += c * 2; return a }, u8 = (c: number) => { const a = new Uint8Array(b, o, c); o += c; return a }
       this.lx = u16(n); this.lz = u16(n); this.li = u8(n); const lm = u8(n), bin = b.slice(o); o = 0

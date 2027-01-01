@@ -301,14 +301,14 @@ def add_spans(top, ground, kind, fl, rgb, x0, z0):
     for c, h in piers:
         for d in (0, 1, n, n + 1): ok = np.isin(KI[c + d], (0, 1, 5)); T[c[ok] + d] = np.round(h[ok]) * 10 - 10; KI[c[ok] + d] = 4; C[c[ok] + d] = (150, 147, 140)
     return top, kind, np.concatenate([fl.reshape(-1, 6)] + rows).astype(np.int32), rgb, did
-def save(key, own, top, ground, kind, rgb, fl, info, out=None):
+def save(key, own, top, ground, kind, rgb, fl, info, out=None, made="[]"):
     """Write the level 0-2 tiles of a super-block, and beside its grids what tiles.py needs of it. Returns bytes written."""
     import json, thin, tilefmt
     from hires import SB, BL, M
     n0 = info["land"]; g = dict(top=top, rgb=rgb, kind=kind); index = {}; size = 0
     for L in range(3):
         if L: g = tilefmt.down(g)
-        c, m = 1 << L, M >> L; f = tilefmt.collapse(fl, L) if len(fl) else fl; f = f - [m, 0, m, 0, 0, 0]; by = {}
+        c, m = 1 << L, M >> L; f = tilefmt.collapse(fl, L) if len(fl) else fl; f = f.copy(); f[:, [0, 2]] -= m; by = {}
         f = f[(f[:, 0] >= 0) & (f[:, 2] >= 0) & (f[:, 0] < SB >> L) & (f[:, 2] < SB >> L)]; k = f[:, 0] // 128 * 64 + f[:, 2] // 128; o = np.argsort(k, kind="stable"); f, k = f[o], k[o]; ks, st = np.unique(k, return_index=True)
         if len(k): by = dict(zip(ks.tolist(), np.split(f, st[1:])))
         for tj in range(SB // c // 128):
@@ -320,29 +320,39 @@ def save(key, own, top, ground, kind, rgb, fl, info, out=None):
     keep = own.repeat(BL, 0).repeat(BL, 1); far = info["solid"]; pole = thin.both((top, kind), far[:2], ground, lambda z, x: rgb[z + M, x + M], np.pad(keep, M), key[0] + HALF, key[1] + HALF, SB)
     g = dict(zip(("top", "kind", "rgb"), far))
     for _ in range(3): g = tilefmt.down(g)
-    s = slice(M // 8, M // 8 + SB // 8); k = (fl[:, [2, 0]] >= M).all(1) & (fl[:, [2, 0]] < M + SB).all(1); k[k] = keep[fl[k, 2] - M, fl[k, 0] - M]; out = out or ROOT / "data/grid/roads"; out.mkdir(parents=True, exist_ok=True); t = out / f"{key[0]}_{key[1]}.part.npz"
-    np.savez_compressed(t, own=own, fl=fl[:n0][k[:n0]], land=fl[n0:][k[n0:]], **pole, top8=g["top"][s, s], kind8=g["kind"][s, s], rgb8=g["rgb"][s, s], index=json.dumps(index), version=VERSION); t.rename(out / f"{key[0]}_{key[1]}.npz"); return size
+    s = slice(M // 8, M // 8 + SB // 8); k = (fl[:, [2, 0]] >= M).all(1) & (fl[:, [2, 0]] < M + SB).all(1); k[k] = keep[fl[k, 2] - M, fl[k, 0] - M]; out = out or DATA / "grid/roads"; out.mkdir(parents=True, exist_ok=True); t = out / f"{key[0]}_{key[1]}.part.npz"
+    np.savez_compressed(t, own=own, fl=fl[:n0][k[:n0]], land=fl[n0:][k[n0:]], **pole, top8=g["top"][s, s], kind8=g["kind"][s, s], rgb8=g["rgb"][s, s], index=json.dumps(index), models=made, version=VERSION); t.rename(out / f"{key[0]}_{key[1]}.npz"); return size
 VERSION = 1                                # raise it when the results of this file or thin.py change: every super-block is then redone
 def stale(name, dst=None):
     """Whether a super-block has to be cleaned or its roads redone."""
     import clean
-    key = tuple(map(int, name.split("_"))); dst = dst or ROOT / f"data/grid/roads/{name}.npz"; src = clean.OUT / f"{name}.npz"
+    key = tuple(map(int, name.split("_"))); dst = dst or DATA / f"grid/roads/{name}.npz"; src = clean.OUT / f"{name}.npz"
     if not dst.exists() or not clean.done(src, clean.stamp([clean.HI / f"{a}_{b}.npz" for a, b in clean.near(key)])) or dst.stat().st_mtime <= src.stat().st_mtime: return True
-    d = np.load(dst); return (int(d["version"]) if "version" in d.files else 1) != VERSION
+    d = np.load(dst)
+    if (str(d["models"]) if "models" in d.files else "[]") != modelled(key): return True
+    return (int(d["version"]) if "version" in d.files else 1) != VERSION
+def modelled(key):
+    """The landmark and tower models around a super-block, with their times."""
+    import airports, json, landmarks
+    return json.dumps([(p.name, p.stat().st_mtime_ns) for p in landmarks.around(key)] + ([("airports", airports.VERSION)] if airports.here(key[0], key[1], 4096) else []))
 def redo(name, force=False, out=None):
     """Clean one finished super-block (clean.py), fix its roads and rewrite its tiles; its own grids are left as they are."""
-    import clean, hires
+    import airports, clean, hires, landmarks, thin
     from concurrent.futures import ThreadPoolExecutor
-    key = tuple(map(int, name.split("_"))); clean.block(key); src = clean.OUT / f"{name}.npz"; dst = (out or ROOT / "data/grid/roads") / f"{name}.npz"
+    key = tuple(map(int, name.split("_"))); clean.block(key); src = clean.OUT / f"{name}.npz"; dst = (out or DATA / "grid/roads") / f"{name}.npz"
     if not force and not stale(name, dst): return name, None
     t0 = time.time(); d = dict(np.load(hires.HI / f"{name}.npz")) | clean.load(key) | dict(fl=np.load(src)["fl"]); x0, z0 = key[0] - hires.M, key[1] - hires.M; n = d["top"].shape[0]
     with ThreadPoolExecutor(8) as ex: rgb = hires.imagery(x0, z0, n, ex)
+    d["top"], d["kind"], parked = airports.clear(d["top"], d["ground"], d["kind"], x0, z0); made = modelled(key); L = landmarks.load(files=landmarks.around(key)); hang = near = np.zeros((0, 7), np.int32)
+    if L: g, f, hang, near, _ = landmarks.place(dict(top=d["top"], kind=d["kind"], rgb=rgb), d["ground"], d["fl"], x0, z0, L); d |= dict(top=g["top"], kind=g["kind"], fl=f[:, :6]); rgb = g["rgb"]
     t1 = time.time(); top, ground, kind, fl, rgb, info = fix(d["top"], d["ground"], d["kind"], d["fl"], rgb, x0, z0); k = len(fl); top, kind, fl, rgb, info["spans"] = add_spans(top, ground, kind, fl, rgb, x0, z0)
     q = info["land"]; own = d["own"].copy(); f = fl[k:]
     for j, i in {(int(a), int(b)) for a, b in (f[:, [2, 0]] - hires.M) // hires.BL} if len(f) else ():       # open water under a rebuilt crossing that the 1 m plan left out
         if 0 <= j < 4 and 0 <= i < 4 and not own[j, i]: own[j, i] = (d["kind"][hires.M + j * hires.BL:, hires.M + i * hires.BL:][:hires.BL, :hires.BL] == 1).mean() > .9
-    fl = np.concatenate([fl[:q], fl[k:], fl[q:k]]); info["land"] += len(fl) - k; t2 = time.time(); size = save(key, own, top, ground, kind, rgb, fl, info, out)
-    info.pop("solid"); return name, dict(info, fix=round(t2 - t1, 1), sec=round(time.time() - t0, 1), mb=round(size / 1e6, 1), voxels=len(fl) - info["land"])
+    fl = np.concatenate([fl[:q], fl[k:], fl[q:k]]); info["land"] += len(fl) - k
+    if L: fl = thin.wide(fl); q = info["land"]; fl = np.concatenate([fl[:q], hang, fl[q:], near]).astype(np.int32); info["land"] += len(hang); info["solid"] = landmarks.solid(info["solid"], near, L, x0, z0); info["models"] = len(L)
+    t2 = time.time(); size = save(key, own, top, ground, kind, rgb, fl, info, out, made)
+    info.pop("solid"); info["parked"] = parked; return name, dict(info, fix=round(t2 - t1, 1), sec=round(time.time() - t0, 1), mb=round(size / 1e6, 1), voxels=len(fl) - info["land"])
 def city(g, ground, fl, x0, z0, cover, near, S=4096, M=128):
     """fix() over one large grid, window by window: (g with open decks, all floating voxels, the same at 8 m with solid decks). near: voxels of landmark models that only hang at levels 0 to 2."""
     import thin, tilefmt
@@ -356,7 +366,7 @@ def city(g, ground, fl, x0, z0, cover, near, S=4096, M=128):
             for _ in range(3): w = tilefmt.down(w)
             for name in low: low[name][j // 8:(j + S) // 8, i // 8:(i + S) // 8] = w[name]
             f = f + [a, 0, b, 0, 0, 0]; decks.append(f[(f[:, 0] >= i) & (f[:, 0] < i + S) & (f[:, 2] >= j) & (f[:, 2] < j + S)])
-    decks = [thin.wide(d) for d in decks] + [near]; o = [x0 + HALF, 0, z0 + HALF, 0, 0, 0, 0]; np.savez_compressed(ROOT / "data/grid/thin_sf.npz", fl=fl + o, land=np.concatenate(decks) + o, **{q: np.concatenate([p[q] for p in poles]) for q in poles[0]})
+    decks = [thin.wide(d) for d in decks] + [near]; o = [x0 + HALF, 0, z0 + HALF, 0, 0, 0, 0]; np.savez_compressed(DATA / "grid/thin_sf.npz", fl=fl + o, land=np.concatenate(decks) + o, **{q: np.concatenate([p[q] for p in poles]) for q in poles[0]})
     return out, np.concatenate([fl] + decks), low
 if __name__ == "__main__":
     import sys, hires

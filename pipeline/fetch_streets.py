@@ -18,7 +18,7 @@ Q = {
  "streets": ("transportation/type=segment", "names.primary as name, subtype, class, subclass, road_flags as flags, rail_flags, level_rules as levels, width_rules as widths, road_surface as surface, speed_limits, ST_AsWKB(geometry) wkb", "subtype in ('road','rail')"),
  "places": ("places/type=place", "names.primary as name, basic_category as category, taxonomy.hierarchy as path, brand.wikidata as brand, addresses[1].locality as city, confidence, ST_X(geometry) lon, ST_Y(geometry) lat", "confidence > 0.6 and names.primary is not null and coalesce(operating_status, 'open') = 'open'"),
  "divisions": ("divisions/type=division", "names.primary as name, subtype, class, population, wikidata, list_transform(hierarchies[1], lambda h: h.name) as path, ST_X(geometry) lon, ST_Y(geometry) lat", "names.primary is not null"),
- "areas": ("divisions/type=division_area", "names.primary as name, subtype, class, ST_AsWKB(geometry) wkb", "country = 'US' and subtype in ('locality','county','neighborhood','macrohood') and class = 'land'"),
+ "areas": ("divisions/type=division_area", "names.primary as name, subtype, class, ST_AsWKB(geometry) wkb", "subtype in ('locality','localadmin','county','neighborhood','macrohood') and class = 'land'"),
  "landuse": ("base/type=land_use", f"names.primary as name, {ALT}, subtype, class, wikidata, ST_AsWKB(geometry) wkb", "names.primary is not null"),
  "land": ("base/type=land", f"names.primary as name, {ALT}, subtype, class, wikidata, ST_AsWKB(geometry) wkb", "names.primary is not null"),
  "waters": ("base/type=water", f"names.primary as name, {ALT}, subtype, class, wikidata, ST_AsWKB(geometry) wkb", "names.primary is not null"),

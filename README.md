@@ -1,6 +1,7 @@
 # Voxel Bay
 
-A live 3D voxel map of the San Francisco Bay Area that runs in a browser. Terrain, buildings and trees come from
+A live 3D voxel map that runs in a browser, starting with the San Francisco Bay Area and able to take in
+anywhere on Earth, one [region](docs/regions.md) at a time. Placer County, California is the second. Terrain, buildings and trees come from
 public lidar and aerial imagery; aircraft, trains, buses, weather, tides, currents, bike docks, 911 calls, highway incidents,
 earthquakes and traffic cameras update live.
 
@@ -14,8 +15,10 @@ The voxel tiles are several GB, so they are not in this repository. Build them f
     npm install && npm run build && npm start      # http://localhost:8787
     npm run dev                                    # hot reload, needs `npm start` running too
 
-Drag to move, scroll to zoom, right-drag to turn. The camera panel at the bottom right does the same with buttons, and
-Q/E turn, R/F tilt. "Drag turns" makes a plain drag turn the view, which is easier on a trackpad.
+Drag to move, scroll to zoom, right-drag to turn. The compass at the bottom right turns and tilts the view when
+dragged and faces north when clicked; "⋯" beside it opens more camera controls. Q/E turn, R/F tilt. "Drag turns" makes a
+plain drag turn the view, which is easier on a trackpad. Click the search box, or press /, to jump to a ready-made view or
+find a street or place. Zoom all the way out, or use the globe button, to see every region on the globe.
 
 ## How it fits together
 
@@ -25,12 +28,24 @@ Q/E turn, R/F tilt. "Drag turns" makes a plain drag turn the view, which is easi
 | `server/` | Serves tiles, polls each live feed once for all viewers, pushes updates over SSE |
 | `src/` | WebGL client: streams tiles by distance, meshes them in workers, draws live layers |
 
-San Francisco is 0.5 m voxels up close, and the built-up East Bay and South Bay are 1 m, from USGS lidar. Everywhere else is 8 m voxels
-from USGS elevation plus Overture building footprints. The world is 131 km square.
+San Francisco is 0.5 m voxels up close, and the built-up East Bay, South Bay and Peninsula are 1 m, from USGS lidar. Everywhere else is 8 m voxels
+from USGS elevation plus Overture building footprints. Each region is 131 km square; neighbours show on the horizon, and the map
+crosses into them as you go.
 
 The server listens on localhost only and has no login, so don't expose it to the internet as it is.
 
+## Adding another region
+
+    cd pipeline
+    ../.venv/bin/python world.py new placer -120.737 39.02 "Placer County" --within "Placer County"
+    ../.venv/bin/python world.py build placer      # then open http://localhost:8787/r/placer/
+
+[docs/regions.md](docs/regions.md) has what data there is where, what it costs in time and disk, and what is left to do.
+
 ## Building the voxels
+
+These are the Bay Area's own steps. It has finer sources for San Francisco than `world.py` uses elsewhere.
+
 
     uv venv -p 3.12 .venv && uv pip install -p .venv -r requirements.txt
     cd pipeline        # every download resumes if interrupted
@@ -42,7 +57,7 @@ The server listens on localhost only and has no login, so don't expose it to the
     ../.venv/bin/python fetch_water.py
     ../.venv/bin/python voxelize.py bay        # run bay first: sf matches its colours to it
     ../.venv/bin/python voxelize.py sf         # needs about 12 GB of memory
-    ../.venv/bin/python hires.py run           # optional: 1 m East Bay and South Bay, streams about 100 GB over a few hours
+    ../.venv/bin/python hires.py run           # optional: 1 m East Bay, South Bay and Peninsula, streams about 125 GB over a few hours
     ../.venv/bin/python fetch_streets.py       # roads, bridges, places and areas
     ../.venv/bin/python roads.py fetch         # older surveys of the bay bridges
     ../.venv/bin/python fetch_lidar.py 8       # optional: 0.5 m San Francisco, 10 GB more lidar
@@ -60,14 +75,17 @@ Timetables expire every few months. Run `fetch_transit.py` again when the Data s
 
 ### Landmarks
 
-Lidar makes ragged columns of tall glass towers and broken strings of bridge cables, so 72 San Francisco landmark models,
-from the Golden Gate Bridge to the Painted Ladies, are drawn as code in `pipeline/models/`. `build.py` puts them in place of
+Lidar makes ragged columns of tall glass towers and broken strings of bridge cables, so 79 landmark models, from the
+Golden Gate Bridge to Oakland's Tribune Tower and SFO's control tower, are drawn as code in `pipeline/models/`. `build.py` puts them in place of
 the scanned version. Positions, outlines and heights are fitted to the lidar. Windows, colours and small details are
 approximate, and some are guesses.
 
-Every other San Francisco building over about 30 m is modelled automatically by `towers.py`: mapped outline, flat roof tiers,
+Other buildings over about 30 m, wherever the map is 1 m or finer, are modelled automatically by `towers.py`: mapped outline, flat roof tiers,
 and floors and window bays spaced as measured from laser returns where they show. Wall hues, and the spacing where nothing
-shows, are invented.
+shows, are invented. It also removes tower cranes that stood beside them outside San Francisco.
+
+`airports.py` clears SFO, Oakland and San Jose airports of the aircraft, jet bridges and floodlight masts that the lidar
+caught, since live aircraft are drawn there.
 
     python survey.py NAME LAT LON 60          # outlines by height, a photo and elevations to draw from
     python landmarks.py build NAME            # turn the model into voxels
@@ -101,9 +119,14 @@ To add a provider, add an entry under that dataset's `providers` whose `run` ret
 
 ## Data credits
 
-USGS 3D Elevation Program and National Map, USDA NAIP, Overture Maps Foundation (includes OpenStreetMap data,
-© OpenStreetMap contributors, ODbL), NOAA, National Weather Service, BART, SFMTA, VTA, Caltrain, Caltrans, CHP, DataSF, Bay Wheels, 511 SF Bay,
-adsb.lol, adsb.fi, OpenSky Network and Open-Meteo. Each source has its own terms: check them before commercial use.
+USGS 3D Elevation Program and National Map, Natural Earth, USDA NAIP, Overture Maps Foundation (includes OpenStreetMap data,
+© OpenStreetMap contributors, ODbL), NOAA, National Weather Service, BART, SFMTA, VTA, Caltrain, Placer County Transit, Tahoe TART, Roseville
+Transit, Auburn Transit, Amtrak, Caltrans, CHP, DataSF, Bay Wheels, 511 SF Bay,
+adsb.lol, adsb.fi, OpenSky Network and Open-Meteo. Outside US coverage: Copernicus DEM GLO-30
+(produced using Copernicus WorldDEM-30 © DLR e.V. 2010-2014 and © Airbus Defence and Space GmbH 2014-2018, provided under COPERNICUS by the European
+Union and ESA; all rights reserved), ESA WorldCover 2021 Sentinel-2 composites (CC BY 4.0, contains modified Copernicus Sentinel data), and canopy
+heights from Meta and the World Resources Institute (CC BY 4.0). NAIP photos via Microsoft's Planetary Computer; timetables found through
+the Mobility Database. Each source has its own terms: check them before commercial use.
 
 Muni timetables: reproduced with permission granted by the City and County of San Francisco. The information has been
 provided by means of a nonexclusive, limited, and revocable license granted by the City and County of San Francisco. The

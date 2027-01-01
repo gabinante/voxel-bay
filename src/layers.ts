@@ -57,6 +57,7 @@ export class Layer {
   private level(w: World, sh: Shape, k: number, rail: number) {
     if (sh.stamp[k] === w.version || sh.kind[k] === 1 || sh.kind[k] === 2 || (sh.stamp[k] >= 0 && this.budget <= 0)) return
     this.budget--; sh.stamp[k] = w.version; const s = k * STEP, P = this.A, wide = rail >= 40, deck = sh.kind[k] === BRIDGE, h: number[] = []
+    if (sh.sure[k]) { sh.at(s, P); sh.y[k] = THREE.MathUtils.clamp(w.height(P.x, P.z), sh.base[k], sh.base[k] + 1); return }   // surveyed: at most lifted onto its voxel
     for (const o of wide ? [-rail, -rail / 2, 0, rail / 2, rail] : [-10, 0, 10]) { sh.at(s + o, P); let y = deck ? w.deck(P.x, P.z, P.dx, P.dz) : wide ? w.ground(P.x, P.z) : w.height(P.x, P.z); if (!wide && !deck) for (const c of [-6, -3, 3, 6]) y = Math.min(y, w.height(P.x - P.dz * c, P.z + P.dx * c)); h.push(y) }
     const y = h.sort((a, b) => a - b)[h.length >> 1]; sh.y[k] = deck || wide ? y : y > sh.base[k] + 6 ? sh.base[k] : Math.max(y, sh.base[k] - 6)
   }

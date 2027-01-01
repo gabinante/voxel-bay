@@ -1,6 +1,7 @@
 // Street names painted on the roads (placed by pipeline/names.py). Every letter is a quad lying on the street and
 // following its curve and slope. Heights come from the 1 m tiles on screen, so a label always matches the ground drawn.
 // Adapted from Warsaw/Portland in voxels, (c) 2026 Piotr Migdał, MIT
+import { BASE } from './region'
 import * as THREE from 'three'
 import { FOG, U, type World } from './world'
 const HEIGHT = [9, 7, 6, 5, 3.8, 3], CHUNK = 2048, STRIDE = 22      // cap height (m) by road class, as in names.py
@@ -63,7 +64,7 @@ export class Streets {
   private async load(key: string) {
     this.chunks.set(key, null)
     try {
-      const r = await fetch(`/api/names/${key}`); if (!r.ok) throw Error(String(r.status))
+      const r = await fetch(`${BASE}/api/names/${key}`); if (!r.ok) throw Error(String(r.status))
       const [cx, cz] = key.split('_').map(Number), H = this.world.ix.half, by = new Map<string, Label[]>()
       for (const [text, cls, q] of await r.json() as [string, number, number[]][]) {
         const path = q.map((v, i) => v / 10 + (i & 1 ? cz : cx) * CHUNK - H), n = path.length >> 2 << 1, two = path.length === 4

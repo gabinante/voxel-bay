@@ -5,16 +5,18 @@
 import fs from 'node:fs'
 import zlib from 'node:zlib'
 import crypto from 'node:crypto'
+import path from 'node:path'
+import { region, HOME } from './regions.mjs'
 export const TZ = 'America/Los_Angeles', BACK = 40, AHEAD = 270, LIVE_BACK = 300
 const LAYOVER = 3600, NEAR = 300, GLIDE = 80, PRE = 45, POST = 30
-const DIR = process.env.TRANSIT_DIR ?? new URL('../data/transit/', import.meta.url).pathname
+const DIR = process.env.TRANSIT_DIR, home = region(HOME)
 
 /* ---- service days: GTFS counts from noon minus 12 h, which is not midnight on the days the clocks change ---- */
-const wall = new Intl.DateTimeFormat('en-CA', { timeZone: TZ, year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', hourCycle: 'h23' })
-const local = ms => Object.fromEntries(wall.formatToParts(ms).map(p => [p.type, p.value]))
-export const dayOf = now => { const p = local(now * 1000); return p.year + p.month + p.day }
+const walls = new Map(), wall = tz => walls.get(tz) ?? walls.set(tz, new Intl.DateTimeFormat('en-CA', { timeZone: tz, year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' })).get(tz)
+const local = (ms, tz) => Object.fromEntries(wall(tz).formatToParts(ms).map(p => [p.type, p.value]))
+export const dayOf = (now, tz = TZ) => { const p = local(now * 1000, tz); return p.year + p.month + p.day }
 const utc = d => Date.UTC(+d.slice(0, 4), +d.slice(4, 6) - 1, +d.slice(6), 20)
-export const dayStart = d => utc(d) / 1000 - (+local(utc(d)).hour - 12) * 3600 - 43200
+export const dayStart = (d, tz = TZ) => { const noon = Date.UTC(+d.slice(0, 4), +d.slice(4, 6) - 1, +d.slice(6), 12), p = local(noon, tz); return (noon - (Date.UTC(+p.year, +p.month - 1, +p.day, +p.hour, +p.minute) - noon)) / 1000 - 43200 }
 export const shiftDay = (d, n) => new Date(utc(d) + n * 864e5).toISOString().slice(0, 10).replaceAll('-', '')
 export function servicesOn(net, d) {
   const f = net.feeds.find(f => f.from <= d && d <= f.to); if (!f) return new Set()
@@ -43,24 +45,24 @@ export function prepare(raw) {
   return net
 }
 /** World metres, as pipeline/geo.py. */
-export function xz(lon, lat) { const k = Math.cos(37.7749 * Math.PI / 180), R = 6378137; return [(lon * Math.PI / 180 * R + 13627872 - 24576 / k) * k, -(Math.log(Math.tan(Math.PI / 4 + lat * Math.PI / 360)) * R - 4546598 + 8192 / k) * k] }
+export const xz = (lon, lat, r = home) => r.xz(lon, lat)
 const nets = new Map()
-export function load(agency) {
-  const f = `${DIR}/${agency}.json`; let m; try { m = fs.statSync(f).mtimeMs } catch { throw Error(`no timetable yet: run pipeline/fetch_transit.py ${agency}`) }
-  if (nets.get(agency)?.m !== m) { const net = prepare(JSON.parse(fs.readFileSync(f, 'utf8'))); nets.set(agency, { m, net }) }
-  return nets.get(agency).net
+export function load(agency, r = home) {
+  const f = path.join(DIR ?? path.join(r.data, 'transit'), `${agency}.json`); let m; try { m = fs.statSync(f).mtimeMs } catch { throw Error(`no timetable yet: run pipeline/fetch_transit.py for ${agency}`) }
+  if (nets.get(f)?.m !== m) { const net = prepare(JSON.parse(fs.readFileSync(f, 'utf8'))); nets.set(f, { m, net }) }
+  return nets.get(f).net
 }
 /** What a viewer needs once: routes, shapes, stop patterns. Gzipped JSON, or null. */
-export function netFile(agency) {
-  if (!/^[a-z]+$/.test(agency)) return null
-  try { const n = load(agency); return n.gz ??= zlib.gzipSync(JSON.stringify({ v: n.v, name: n.name, routes: n.routes, shapes: n.shapes, stops: n.stops, patterns: n.patterns, heads: n.heads })) } catch { return null }
+export function netFile(agency, r = home) {
+  if (!/^[a-z][a-z0-9-]*$/.test(agency)) return null
+  try { const n = load(agency, r); return n.gz ??= zlib.gzipSync(JSON.stringify({ v: n.v, name: n.name, routes: n.routes, shapes: n.shapes, stops: n.stops, patterns: n.patterns, heads: n.heads })) } catch { return null }
 }
 
 /* ---- one day's vehicles ---- */
 const chain = trips => ({ id: trips[0].block, trips })
 export function buildDay(net, d) {
   if (net.days.has(d)) return net.days.get(d)
-  const on = servicesOn(net, d), t0 = dayStart(d), groups = new Map(), blocks = []
+  const on = servicesOn(net, d), t0 = dayStart(d, net.tz), groups = new Map(), blocks = []
   net.trips.forEach(([id, r, p, tm, svc, block, , start], i) => {
     if (!on.has(svc)) return
     let a = t0 + start; const T = Float64Array.from(net.timings[tm], v => a += v), k = block ? 'b' + block : 't' + id
@@ -85,9 +87,9 @@ function link(net, blocks) {
 /** Every vehicle out between now-BACK and now+AHEAD. `live(trip, block)` may return {T, m, d}: its own stop times, mode
  *  ('e' estimated from live predictions, 'l' live GPS) and delay in seconds, or null to leave the trip out. */
 export function vehicles(net, now, live) {
-  const today = dayOf(now), out = [], a = now - (live ? LIVE_BACK : BACK), b = now + AHEAD; let blocks = [...buildDay(net, shiftDay(today, -1)), ...buildDay(net, today)]
+  const today = dayOf(now, net.tz), out = [], a = now - (live ? LIVE_BACK : BACK), b = now + AHEAD; let blocks = [...buildDay(net, shiftDay(today, -1)), ...buildDay(net, today)]
   // a plan reaching past midnight belongs to tomorrow's service
-  if (dayOf(b + 600) !== today) blocks = blocks.concat(buildDay(net, shiftDay(today, 1)))
+  if (dayOf(b + 600, net.tz) !== today) blocks = blocks.concat(buildDay(net, shiftDay(today, 1)))
   for (const bl of blocks) {
     if (bl.trips[0].T[0] - 3600 > b || bl.trips.at(-1).T.at(-1) + 5400 < a) continue
     const v = plan(net, bl, a, b, now, live); if (v) out.push(v)
@@ -138,7 +140,7 @@ export function delayOf(net, t, x, z, seen) {
 const bare = id => id.replace(/^.*:/, '').replace(/[_-].*$/, '')
 /** Merges GPS reports [{id, p, trip, line, trk, gs, at, x, z}] into the timetable. Reports that match no trip are returned as they are. */
 export function merge(net, now, seen) {
-  const today = dayOf(now), trips = new Map(), lines = new Set(), raw = [], off = new Map()
+  const today = dayOf(now, net.tz), trips = new Map(), lines = new Set(), raw = [], off = new Map()
   for (const d of [shiftDay(today, -1), today]) for (const bl of buildDay(net, d)) for (const t of bl.trips) if (t.T[0] < now + 3600 && t.T.at(-1) > now - 3600) trips.set(t.id, [t, bl])
   for (const v of seen) { const h = v.trip && (trips.get(v.trip) ?? trips.get(bare(v.trip))), late = h && now - v.at < 600 ? delayOf(net, h[0], v.x, v.z, v.at) : undefined
     if (late === undefined || off.has(h[1].id)) { if (late === undefined) { raw.push({ id: v.id, p: v.p, trk: v.trk, gs: v.gs, line: v.line }); if (v.line) lines.add(v.line) } } else off.set(h[1].id, { d: late, from: h[0].T[0] }) }

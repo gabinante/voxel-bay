@@ -18,7 +18,7 @@ def get(a):
             p = f.with_suffix(".part"); p.write_bytes(b); p.rename(f); return True
         except Exception as e: err = e; time.sleep(4 * (t + 1))
     print("FAILED", i, j, str(err)[:120], flush=True); return False
-k = np.load(ROOT / "data/grid/bay.npz")["kind"]; o = [(SF[a] + HALF) // 8 for a in ("z0", "x0")]; w = W // 8
+k = np.load(DATA / "grid/bay.npz")["kind"]; o = [(SF[a] + HALF) // 8 for a in ("z0", "x0")]; w = W // 8
 jobs = [(i, j) for j in range(N) for i in range(N) if (k[o[0] + j * w:o[0] + (j + 1) * w, o[1] + i * w:o[1] + (i + 1) * w] != 1).any()]
 def gap(a):     # squares the sharper NOAA photos (fetch_noaa_imagery.py) do not fill
     f = RAW / f"noaa05/{a[0]}_{a[1]}.jpg"; return not f.exists() or (np.asarray(Image.open(f)).max(-1) <= 12).mean() > .02

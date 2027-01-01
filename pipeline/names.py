@@ -40,9 +40,9 @@ def clearance():
         n = ok.shape[0] // C; v = (ok.reshape(n, C, n, C).sum((1, 3), dtype=np.uint8) >= 10).astype(np.uint8) + 1
         if own is not None: v *= own.repeat(n // 4, 0).repeat(n // 4, 1)
         a, b = (z0 + HALF) // C, (x0 + HALF) // C; m[a:a + n, b:b + n] = np.maximum(m[a:a + n, b:b + n], v)
-    p = ROOT / "data/grid/sf.npz"
+    p = DATA / "grid/sf.npz"
     if p.exists(): put(SF["x0"], SF["z0"], np.load(p)["kind"] == 0)
-    for p in glob.glob(str(ROOT / "data/grid/hires/*_*.npz")):
+    for p in glob.glob(str(DATA / "grid/hires/*_*.npz")):
         if p.endswith(".part.npz"): continue
         d = np.load(p); x, z = map(int, p.rsplit("/", 1)[1][:-4].split("_")); put(x, z, d["kind"][16:-16, 16:-16] == 0, d["own"])
     return m
@@ -85,7 +85,7 @@ def labels():
                 _, seg, cell, at = best; used[cell] = 1; names[text].append(at); n[c] += 1; key = tuple(((at + HALF) // CHUNK).astype(int))
                 q0 = np.array(key) * CHUNK - HALF; r = shapely.get_coordinates(shapely.simplify(shapely.LineString(seg), .2))
                 out[key].append([text, c, np.round((r - q0) * 10).astype(int).ravel().tolist()])
-    tmp = ROOT / "data/names.part"; dst = ROOT / "data/names"; shutil.rmtree(tmp, ignore_errors=True); tmp.mkdir(parents=True)
+    tmp = DATA / "names.part"; dst = DATA / "names"; shutil.rmtree(tmp, ignore_errors=True); tmp.mkdir(parents=True)
     for (x, z), v in out.items(): (tmp / f"{x}_{z}.json.gz").write_bytes(gzip.compress(json.dumps(v, ensure_ascii=False, separators=(",", ":")).encode(), 9))
     shutil.rmtree(dst, ignore_errors=True); tmp.rename(dst)
     say(sum(n), "labels by class", n, "no clear spot", tight, "files", len(out), f"{sum(p.stat().st_size for p in dst.iterdir())/1e6:.1f} MB")
@@ -110,7 +110,7 @@ def words(s):
     return [FOLD.get(w, w) for w in re.findall(r"[^\W_]+", re.sub(r"['’.]", "", s))]
 def search():
     from scipy.spatial import cKDTree
-    g0 = np.load(ROOT / "data/grid/bay.npz")["ground"]; cell = lambda v: min(len(g0) - 1, max(0, int((v + HALF) // 8)))
+    g0 = np.load(DATA / "grid/bay.npz")["ground"]; cell = lambda v: min(len(g0) - 1, max(0, int((v + HALF) // 8)))
     height = lambda x, z: max(0, int(g0[cell(z), cell(x)]) // 10)
     ar = load("areas", "name, subtype, wkb"); poly = world(shapely.from_wkb([r[2] for r in ar])); tree = shapely.STRtree(poly); area = shapely.area(poly); towns = [j for j, a in enumerate(ar) if a[1] == "locality" or a[0] == "San Francisco"]; town = shapely.STRtree(poly[towns])
     div = load("divisions", "name, subtype, class, population, wikidata, lon, lat"); dp = shapely.get_coordinates(world(shapely.points([r[5:7] for r in div])))
@@ -130,7 +130,7 @@ def search():
     items = []     # name, kind, group, x, z, distance, weight, other names, merge radius, trusted
     for (name, sub, cls, pop, wiki, *_), (x, z) in zip(div, dp.tolist()):
         if sub == "locality": pop = pop or 0; items.append([name, "City" if pop else "Community", "city", x, z, 9000 if pop > 3e5 else 5500 if pop > 3e4 else 3500, 22 + 4.5 * math.log10(pop) if pop else 13 + 3 * bool(wiki), [], 0, True])
-        elif sub != "county": items.append([name, "Neighborhood", "hood", x, z, 1300 if sub == "microhood" else 2200, dict(macrohood=26, neighborhood=20, microhood=14)[sub] + 5 * bool(wiki), [], 0, True])
+        elif sub in ("macrohood", "neighborhood", "microhood"): items.append([name, "Neighborhood", "hood", x, z, 1300 if sub == "microhood" else 2200, dict(macrohood=26, neighborhood=20, microhood=14)[sub] + 5 * bool(wiki), [], 0, True])
     for t in ("infra", "landuse", "land", "waters"):
         rows = [r for r in load(t, "name, alt, class, wikidata, wkb") if r[2] in LAND and (r[3] or r[2] not in ("bridge", "movable", "artwork", "roller_coaster", "fountain", "commercial", "stream"))]
         geo = world(shapely.from_wkb([r[4] for r in rows])); at = shapely.get_coordinates(shapely.point_on_surface(geo)).tolist(); b = shapely.bounds(geo); size = np.hypot(b[:, 2] - b[:, 0], b[:, 3] - b[:, 1]) / 2
@@ -183,6 +183,6 @@ def search():
             if h: hoods[h].append(i)
         big = sorted(((float(L[a].sum()), h) for h, a in hoods.items()), reverse=True)
         rows.append([name, "Street", city, big[0][1] if big and big[0][0] > .7 * tot else "", *anchor(ii), 420, round(3 + boost + 5 * math.log10(1 + tot / 100), 1), [q for q in (full, name.replace("Martin Luther King Jr", "MLK").replace("Martin Luther King", "MLK")) if q != name], [[h, *anchor(hoods[h])] for l, h in big[:12] if l > 120] if len(big) > 1 else []])
-    rows.sort(key=lambda r: -r[8]); b = gzip.compress(json.dumps(rows, ensure_ascii=False, separators=(",", ":")).encode(), 9); p = ROOT / "data/search.part"; p.write_bytes(b); p.rename(ROOT / "data/search.json.gz"); say(len(rows), "rows,", len(by), "streets,", f"{len(b)/1e6:.1f} MB")
+    rows.sort(key=lambda r: -r[8]); b = gzip.compress(json.dumps(rows, ensure_ascii=False, separators=(",", ":")).encode(), 9); p = DATA / "search.part"; p.write_bytes(b); p.rename(DATA / "search.json.gz"); say(len(rows), "rows,", len(by), "streets,", f"{len(b)/1e6:.1f} MB")
 if __name__ == "__main__":
     for k in sys.argv[1:] or ["labels", "search"]: dict(labels=labels, search=search)[k]()

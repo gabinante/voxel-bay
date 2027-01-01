@@ -17,7 +17,7 @@ import duckdb, numpy as np, shapely
 from scipy import ndimage as ndi
 from scipy.spatial import cKDTree
 from geo import *
-OUT = ROOT / "data"; DIR = RAW / "streetlights"; UA = {"User-Agent": "Mozilla/5.0 (compatible; live-map)"}
+OUT = DATA; DIR = RAW / "streetlights"; UA = {"User-Agent": "Mozilla/5.0 (compatible; live-map)"}
 CCT = [1800, 2100, 2700, 3000, 4000, 5000]
 LMW = dict(LED=115, HPS=95, LPS=135, MH=70, MV=45, IND=75, FL=75, INC=15)        # lumens per watt; LED is checked against San Jose's own figures
 KELVIN = dict(HPS=2100, LPS=1800, MH=4000, MV=4000, IND=4000, FL=4000, INC=2700)
@@ -42,6 +42,7 @@ SOURCES = {
  "oakley": dict(name="City of Oakley", url=AG.format("8", "ql5SF28UZRL4qU2a", "StreetLights", 7), terms=NONE, lamp="Fixture_Type", watt="Wattage", full=1, k=4000),
  "petaluma": dict(name="City of Petaluma", url="https://maps.cityofpetaluma.net/mapping/rest/services/PublicWorks/StreetLights/MapServer/0", terms=NONE, where="Status='A'", model="Size_", watt="LED_Watt", ll=("LON", "LAT"), full=1, k=3000),
 }
+if REGION != "bay": SOURCES = {}            # these cities are in the Bay Area. Elsewhere lamps come from the map data and from road classes
 def ask(u, **p):
     for t in range(5):
         try:

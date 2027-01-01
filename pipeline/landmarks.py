@@ -6,7 +6,8 @@ usage: landmarks.py [build] [names]     voxelise the models that changed (all, o
 
 Models live in models/*.py as functions marked @landmark. Each draws into a Model in its own frame: a and b in metres on
 the ground (a points `turn` degrees clockwise from east, b a quarter turn further), y in metres above the sea (NAVD88).
-data/grid/landmarks/{name}.npz keeps the voxels at 1 m and 0.5 m; tiles.py and fine.py put them into the map.
+data/grid/landmarks/{name}.npz keeps the voxels at 1 m and 0.5 m; tiles.py and fine.py put them into the map. Models outside
+San Francisco go to data/grid/towers instead, and roads.py puts those into their super-blocks.
 Nothing is copied from anyone's 3D model: shapes are fitted to USGS lidar, colours chosen by eye.
 """
 import functools, hashlib, importlib, json, sys, time
@@ -14,13 +15,13 @@ from pathlib import Path
 import numpy as np
 from scipy import ndimage as ndi
 from geo import *
-OUT = ROOT / "data/grid/landmarks"; HERE = Path(__file__).parent; ALL = {}; BAD = []
+OUT = DATA / "grid/landmarks"; REG = DATA / "grid/towers"; HERE = Path(__file__).parent; ALL = {}; BAD = []
 def world(lat, lon): return (math.radians(lon) * 6378137 - CMX) * K, (CMY - math.log(math.tan(math.pi / 4 + math.radians(lat) / 2)) * 6378137) * K
 def landmark(name, at, turn=0., far="solid", clear=2., region=None):
     """at: (lat, lon) or world (x, z) of the frame's origin. far: "solid" keeps the lidar's columns in the zoomed-out views,
     "hang" draws the model there too (bridges, lattice towers). clear: metres around the model where the lidar's version is
     taken away. region: polygon (a, b) to clear instead, for things with air under them; hanging voxels go from all of it."""
-    def f(fn): ALL[name] = dict(fn=fn, at=world(*at) if abs(at[0]) < 90 and abs(at[1]) < 181 and at[1] < -100 else at, turn=turn, far=far, clear=clear, region=region, file=Path(fn.__code__.co_filename)); return fn
+    def f(fn): ALL[name] = dict(fn=fn, at=world(*at) if abs(at[0]) < 90 and abs(at[1]) < 181 and (at[1] < -100 or REGION != "bay") else at, turn=turn, far=far, clear=clear, region=region, file=Path(fn.__code__.co_filename)); return fn
     return f
 def circle(r, n=48, a=0., b=0., rb=None): t = np.arange(n) * 2 * np.pi / n; return np.column_stack([a + r * np.cos(t), b + (rb or r) * np.sin(t)])
 def rect(a0, a1, b0, b1): return np.array([[a0, b0], [a1, b0], [a1, b1], [a0, b1]], float)
@@ -91,10 +92,14 @@ class Model:
         if trim and np.prod(s.astype(np.int64)) < 4e8:          # floors between storeys, walls inside walls: whatever no air from outside reaches (long bridges have none, and too big a box)
             q = a[:, :3] - o; full = np.zeros(s, bool); full[tuple(q.T)] = True; air = ~full; air[:, 0] = False; n = ndi.label(air)[0]; a = a[ndi.binary_dilation(n == n[0, -1, 0])[tuple(q.T)]]
         return a
+def home(d):
+    """The folder a model belongs in: San Francisco's, or everyone else's."""
+    x, z = d["at"]; return OUT if 0 <= x - SF["x0"] < SF["size"] and 0 <= z - SF["z0"] < SF["size"] else REG
 def models():
     if not ALL:
-        for p in sorted((HERE / "models").glob("*.py")): 
-            try: importlib.import_module(f"models.{p.stem}")
+        sub = "" if REGION == "bay" else REGION.replace("-", "_")                          # the Bay's are in models/, another region's in models/<region>/
+        for p in sorted((HERE / "models" / sub).glob("*.py")):
+            try: importlib.import_module(".".join(filter(None, ("models", sub, p.stem))))
             except Exception as e: BAD.append(p.stem); print(f"models/{p.stem}.py left out: {e!r}", file=sys.stderr)
     return ALL
 def stamp(d): return hashlib.sha1(Path(__file__).read_bytes() + d["file"].read_bytes()).hexdigest()
@@ -103,9 +108,9 @@ def tame(v):
     """The renderer livens up the dull colours of aerial photos (world.ts: 1.45 times, then a film curve); take that out of ours beforehand."""
     c = v[:, 3:6].astype(np.float32); l = c @ np.array([.3, .6, .1], np.float32); v[:, 3:6] = np.clip(np.round(l[:, None] + (c - l[:, None]) / 2.3), 0, 255); return v
 def build(names=()):
-    OUT.mkdir(parents=True, exist_ok=True); L = models()
-    for p in OUT.glob("*.npz"):
-        if p.stem not in L and not BAD and not p.name.endswith(".part.npz") and not p.stem.startswith("auto_"): p.unlink()     # a model that is no more
+    OUT.mkdir(parents=True, exist_ok=True); REG.mkdir(parents=True, exist_ok=True); L = models()
+    for p in [*OUT.glob("*.npz"), *REG.glob("*.npz")]:
+        if (p.stem not in L or home(L[p.stem]) != p.parent) and not BAD and not p.name.endswith(".part.npz") and not p.stem.startswith("auto_"): p.unlink()     # a model that is no more
     from concurrent.futures import ProcessPoolExecutor
     with ProcessPoolExecutor(4) as ex:
         for r in ex.map(make, names or L, [bool(names)] * len(names or L)):
@@ -118,38 +123,51 @@ def same(p, t):
         if all(k in a.files and np.array_equal(a[k], b[k]) for k in b.files if k not in ("stamp", "log")): q = p.stat(); os.utime(t, ns=(q.st_atime_ns, q.st_mtime_ns))
     t.rename(p)
 def make(name, force):
-    L = models(); p = OUT / f"{name}.npz"; st = stamp(L[name])
+    L = models(); p = home(L[name]) / f"{name}.npz"; st = stamp(L[name])
     if not force and p.exists() and str(np.load(p)["stamp"]) == st: return
     t0 = time.time(); m = draw(name, 1.); v1 = tame(m.done()); v5 = tame(draw(name, .5).done()); reg = L[name]["region"]; reg = np.zeros((0, 2)) if reg is None else m.out(np.asarray(reg, float))
     t = p.with_name(name + ".part.npz"); np.savez_compressed(t, v1=v1, v5=v5, region=reg, far=L[name]["far"], clear=L[name]["clear"], stamp=st); same(p, t); return f"{name}: {len(v1)} voxels at 1 m, {len(v5)} at 0.5 m, {time.time() - t0:.1f}s"
-def load(auto=True):
+def around(key, S=4096):
+    """Files of the models outside San Francisco that may reach into a super-block."""
+    o = []
+    for p in sorted(REG.glob("*.npz")):
+        if p.name.endswith(".part.npz"): continue
+        if p.stem.startswith("auto_"): x, z = map(int, p.stem.split("_")[1:]); x, z, w = x - 150, z - 150, 1324
+        else: x, z = home_at(p); x, z, w = x - 700, z - 700, 1400
+        if x < key[0] + S + 40 and x + w > key[0] - 40 and z < key[1] + S + 40 and z + w > key[1] - 40: o.append(p)
+    return o
+def home_at(p): return models()[p.stem]["at"]
+def load(auto=True, files=None):
     """Every built model, with its plan as a mask: [dict(v1, v5, far, x, z (north-west corner), own (under the model or in its region), ring)]."""
     o = []
-    for p in sorted(OUT.glob("*.npz")):
+    for p in sorted(OUT.glob("*.npz")) if files is None else files:
         if p.name.endswith(".part.npz") or (p.stem.startswith("auto_") and not auto): continue
         d = dict(np.load(p)); v = d["v1"]
         if "own" in d:                         # a block of towers.py brings its plan along
-            c = int(d["clear"]); own = np.pad(d["own"], c + 1); o.append(dict(name=p.stem, v1=v, v5=d["v5"], far=str(d["far"]), x=int(d["corner"][0]) - c - 1, z=int(d["corner"][1]) - c - 1, own=own, ring=ndi.binary_dilation(own, iterations=c) & ~own, region=d["region"])); continue
+            c = int(d["clear"]); own = np.pad(d["own"], c + 1); o.append(dict(name=p.stem, v1=v, v5=d["v5"], far=str(d["far"]), x=int(d["corner"][0]) - c - 1, z=int(d["corner"][1]) - c - 1, own=own, ring=ndi.binary_dilation(own, iterations=c) & ~own, region=d["region"], cranes=d.get("cranes"))); continue
         c = int(math.ceil(float(d["clear"]))); w = [v[:, [0, 2]]] + ([np.floor(d["region"]).astype(int)] if len(d["region"]) else []); lo = np.min([a.min(0) for a in w], 0) - c - 1; hi = np.max([a.max(0) for a in w], 0) + c + 2; own = np.zeros(hi[::-1] - lo[::-1], bool); own[v[:, 2] - lo[1], v[:, 0] - lo[0]] = True
         if len(d["region"]): Z, X = np.mgrid[:own.shape[0], :own.shape[1]]; own = inside(d["region"], np.column_stack([X.ravel() + lo[0] + .5, Z.ravel() + lo[1] + .5])).reshape(own.shape); ring = np.zeros_like(own)
         else: own = ndi.binary_fill_holes(own); ring = ndi.binary_dilation(own, iterations=c) & ~own if c else np.zeros_like(own)
         o.append(dict(name=p.stem, v1=v, v5=d["v5"], far=str(d["far"]), x=int(lo[0]), z=int(lo[1]), own=own, ring=ring, region=d["region"]))
     return o
 def window(a, m, x0, z0):
-    """Slices of a mask of m and of a grid whose corner is x0, z0 where they overlap."""
-    h, w = m["own"].shape; u, v = m["x"] - x0, m["z"] - z0; r = slice(max(v, 0), min(v + h, a.shape[0])), slice(max(u, 0), min(u + w, a.shape[1])); return r, (slice(r[0].start - v, r[0].stop - v), slice(r[1].start - u, r[1].stop - u))
+    """Slices of a mask of m and of a grid whose corner is x0, z0 where they overlap; empty ones where they do not."""
+    h, w = m["own"].shape; u, v = m["x"] - x0, m["z"] - z0; j, i = max(v, 0), max(u, 0); r = slice(j, max(j, min(v + h, a.shape[0]))), slice(i, max(i, min(u + w, a.shape[1]))); return r, (slice(r[0].start - v, r[0].stop - v), slice(r[1].start - u, r[1].stop - u))
 PAINT, ROCK = (168, 88, 66), (112, 104, 92)
-def place(g, ground, fl, x0, z0):
+def place(g, ground, fl, x0, z0, models=None):
     """Take the lidar's landmarks out of 1 m grids: (grids, floating voxels, model voxels that hang at every level, model voxels for the near levels only, cells that changed).
     Columns under a model drop to the ground, and a rim around it to whatever stands next to it."""
     g = {k: v.copy() for k, v in g.items()}; fl = np.column_stack([fl, np.zeros((len(fl), 7 - fl.shape[1]), np.int32)]) if fl.shape[1] < 7 else fl; hang, near = [np.zeros((0, 7), np.int32)], [np.zeros((0, 7), np.int32)]; hit = np.zeros(ground.shape, bool); gone = hit.copy()
     # voxelize.py painted what stood near the Golden Gate Bridge orange. The bridge has its own model now, so what is left is shore
-    dye = (g["rgb"] == PAINT).all(-1); hit |= dye; f = (fl[:, 3:6] == PAINT).all(1); fl = fl.copy(); fl[f, 3:6] = ROCK
+    dye = (g["rgb"] == PAINT).all(-1) if models is None else hit.copy(); hit |= dye; f = (fl[:, 3:6] == PAINT).all(1) & (models is None); fl = fl.copy(); fl[f, 3:6] = ROCK
     if dye.any(): z, x = np.nonzero(dye); r = slice(max(z.min() - 40, 0), z.max() + 40), slice(max(x.min() - 40, 0), x.max() + 40); i = ndi.distance_transform_edt(dye[r], return_distances=False, return_indices=True); g["rgb"][r] = g["rgb"][r][i[0], i[1]]
-    for m in load():
+    for m in load() if models is None else models:
         r, s = window(ground, m, x0, z0); own, ring = m["own"][s], m["ring"][s]
         if r[0].start >= r[0].stop or r[1].start >= r[1].stop: continue
-        t, k, e, c = g["top"][r], g["kind"][r], ground[r], g["rgb"][r]; wet = (k == 1) | (k == 5); both = own | ring; dry = own & ~wet; t[dry] = e[dry]; k[dry] = 0; hit[r] |= both if m["far"] == "hang" else False
+        t, k, e, c = g["top"][r], g["kind"][r], ground[r], g["rgb"][r]; wet = (k == 1) | (k == 5); both = own | ring; dry = own & ~wet; t[dry] = e[dry]; k[dry] = 0
+        if m.get("cranes") is not None and len(m["cranes"]):
+            j, i, y = (m["cranes"] - [z0, x0, 0]).T; q = (j >= 0) & (i >= 0) & (j < ground.shape[0]) & (i < ground.shape[1]); j, i, y = j[q], i[q], y[q]; g["top"][j, i] = np.maximum(y, ground[j, i]); g["kind"][j, i] = np.where(y - ground[j, i] > 20, 2, 0)
+        hit[r] |= both if m["far"] == "hang" else False
         if ring.any() and (~both).any(): i = ndi.distance_transform_edt(both, return_distances=False, return_indices=True); q = ring & ~wet & (t > t[i[0], i[1]] + 10); a, b = i[0][q], i[1][q]; t[q] = np.maximum(t[a, b], e[q]); k[q] = np.where(np.isin(k[a, b], (1, 5)), 0, k[a, b]); c[q] = c[a, b]
         gone[r] |= both
         if m["far"] == "hang":                  # over water nothing else floats, so what does beside a bridge is its own ragged scan
@@ -157,6 +175,15 @@ def place(g, ground, fl, x0, z0):
         w = m["v1"] - np.array([x0, 0, z0, 0, 0, 0, 0]); w = w[(w[:, 0] >= 0) & (w[:, 2] >= 0) & (w[:, 0] < ground.shape[1]) & (w[:, 2] < ground.shape[0])]; (hang if m["far"] == "hang" else near).append(w)
     fl = fl[~gone[fl[:, 2], fl[:, 0]]]
     return g, fl, np.concatenate(hang), np.concatenate(near), hit
+def solid(far, near, models, x0, z0):
+    """Zoomed-out grids (top, kind, rgb) with the near-only models as solid blocks in the average colour of their walls."""
+    top, kind, rgb = (a.copy() for a in far); tall = np.full(top.shape, -1, np.int32); np.maximum.at(tall, (near[:, 2], near[:, 0]), near[:, 1] + 1)
+    for m in models:
+        if m["far"] != "solid" or not len(m["v1"]): continue
+        r, q = window(top, m, x0, z0)
+        if r[0].start >= r[0].stop or r[1].start >= r[1].stop: continue
+        a = (tall[r] > 0) & m["own"][q]; top[r][a] = tall[r][a] * 10; kind[r][a] = 2; rgb[r][a] = np.median(m["v1"][:, 3:6], 0)
+    return top, kind, rgb
 # --- checking a model against the lidar ------------------------------------------------------------------------------
 def survey(name, m, pad=12):
     """Raw returns in and around a model, in its own frame: a, y, b."""

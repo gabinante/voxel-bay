@@ -16,7 +16,7 @@ from scipy import ndimage as ndi
 from geo import *
 import hires
 from hires import SB, BL, M, HI
-OUT = ROOT / "data/grid/clean"
+OUT = DATA / "grid/clean"
 # Decisions about a whole building or pond need all of it in view. Neighbouring blocks each load PAD m of the other, and
 # anything longer than SPAN gets no such decision, so both sides of a seam always reach the same result.
 SPAN, PAD = 384, 448
@@ -56,11 +56,11 @@ def members(p):
             out[i.filename[:-4]] = np.memmap(p, d, "r", f.tell(), s, "F" if o else "C")
     return out
 def sf_window(key):
-    z = members(ROOT / "data/grid/sf.npz"); n = SF["size"]; i, j = key[0] - PAD - SF["x0"], key[1] - PAD - SF["z0"]
+    z = members(DATA / "grid/sf.npz"); n = SF["size"]; i, j = key[0] - PAD - SF["x0"], key[1] - PAD - SF["z0"]
     i0, j0, i1, j1 = max(i, 0), max(j, 0), min(i + W, n), min(j + W, n); g = {}
     for k in ("top", "ground", "kind", "rgb"):
         g[k] = np.zeros((W, W) + z[k].shape[2:], z[k].dtype); g[k][j0 - j:j1 - j, i0 - i:i1 - i] = z[k][j0:j1, i0:i1]
-    fl = np.load(ROOT / "data/grid/sf_float.npy") - np.array([i, 0, j, 0, 0, 0], np.int32)
+    fl = np.load(DATA / "grid/sf_float.npy") - np.array([i, 0, j, 0, 0, 0], np.int32)
     return g, fl[(fl[:, 0] >= 0) & (fl[:, 0] < W) & (fl[:, 2] >= 0) & (fl[:, 2] < W)]
 
 # --- map data --------------------------------------------------------------------------------------------------------
@@ -204,13 +204,25 @@ def water(top, G, kind, key, S, bay):
         if i == 0: continue
         sl = ndi.find_objects((w == i).astype(np.uint8))[0]; mm = w[sl] == i; g = G[sl][mm]
         if cls[i - 1] in SEA: kind[sl][mm] = np.where(g > 12, 0, 1); top[sl][mm] = G[sl][mm] = np.where(g > 12, g, 0); n["shore"] += int(mm.sum()); continue
-        if cls[i - 1] in FLOWS: continue
+        if cls[i - 1] in FLOWS:
+            if not SPEC.get("lidar"): L = river_level(key, bay)[sl][mm]; top[sl][mm] = G[sl][mm] = L
+            continue
         if size[i - 1] > SPAN: L = big_level(int(q[i - 1]), S, bay)
         else:
             a, b = np.percentile(g, [10, 90]); P = geo[i - 1]; L = None if b - a > 20 and 4 * math.pi * P.area / P.length ** 2 < .15 else int(np.percentile(g, 25))
         if L is None: continue
         top[sl][mm] = G[sl][mm] = L; n["ponds"] += 1
     return n
+def river_level(key, bay, R=512):
+    """Water height for rivers where the ground is only a 30 m survey, which slopes across them: the lowest nearby, smoothed along
+    the river. Worked out from the 8 m map with a margin, so neighbouring blocks agree."""
+    if river_level.key != key:
+        m = (PAD + R) // 8; i, j = ((key[a] + HALF) // 8 - m for a in (0, 1)); n = SB // 8 + 2 * m; k = members(DATA / "grid/bay.npz")["kind"]
+        cut = lambda a: a[np.ix_(np.arange(j, j + n).clip(0, a.shape[0] - 1), np.arange(i, i + n).clip(0, a.shape[1] - 1))].astype(np.float32)
+        g, w = cut(bay), cut(k) == 5; low = ndi.minimum_filter(np.where(w, g, 32767), 25); low = np.where(low > 32000, g, low); u = w.astype(np.float32); s = ndi.gaussian_filter(u, 12, truncate=3)
+        v = np.where(s > 1e-4, ndi.gaussian_filter(low * u, 12, truncate=3) / np.maximum(s, 1e-4), g); q = R // 8; v = ndi.zoom(v[q:-q, q:-q], 8, order=1, grid_mode=True, mode="nearest"); river_level.key, river_level.v = key, v.round().astype(np.int16)
+    return river_level.v
+river_level.key = None
 _levels = {}
 def big_level(i, S, bay):
     """Level of a lake too long for one window, from the 8 m survey, which is the same whichever block asks."""
@@ -240,7 +252,7 @@ def debris(fl, top):
 
 # --- one window ------------------------------------------------------------------------------------------------------
 @functools.lru_cache(1)
-def coarse(): return members(ROOT / "data/grid/bay.npz")["ground"]
+def coarse(): return members(DATA / "grid/bay.npz")["ground"]
 def fix(key, g, fl, rgb, S, bay):
     top, G, kind = (g[k].copy() for k in ("top", "ground", "kind")); q = np.sort(S["bt"].query(box(key))); geo = S["b"][q]; n = {}
     ids = paint_ids(geo, key[0] - PAD, key[1] - PAD, W); ids[kind != 2] = 0
@@ -271,7 +283,7 @@ def block(key):
     save(p, **delta({k: v[s] for k, v in c.items()}, r), fl=f, stamp=st)
     return dict(key=key, sec=round(time.time() - t0, 1), **n)
 def sf_block(key):
-    t0 = time.time(); p = OUT / f"sf_{key[0]}_{key[1]}.npz"; st = stamp([ROOT / "data/grid/sf.npz", ROOT / "data/grid/sf_float.npy"])
+    t0 = time.time(); p = OUT / f"sf_{key[0]}_{key[1]}.npz"; st = stamp([DATA / "grid/sf.npz", DATA / "grid/sf_float.npy"])
     if done(p, st): return None
     g, fl = sf_window(key); c, f, n = fix(key, g, fl, g["rgb"], shapes(), coarse()); s = (slice(PAD, PAD + SB),) * 2; f = f[(f[:, 0] >= PAD) & (f[:, 0] < PAD + SB) & (f[:, 2] >= PAD) & (f[:, 2] < PAD + SB)]
     save(p, **delta({k: v[s] for k, v in c.items()}, {k: g[k][s] for k in c}), fl=f + np.array([key[0] - PAD - SF["x0"], 0, key[1] - PAD - SF["z0"], 0, 0, 0], np.int32), stamp=st)
@@ -280,7 +292,7 @@ def restore(key):
     """Tiles as hires.py wrote them."""
     r = raw(key); t0 = time.time()
     with ThreadPoolExecutor(4) as ex: rgb = hires.imagery(key[0] - M, key[1] - M, SB + 2 * M, ex)
-    hires.write_tiles(key, r["own"], dict(top=r["top"], rgb=rgb, kind=r["kind"]), r["fl"]); [(d / f"{key[0]}_{key[1]}.npz").unlink(missing_ok=True) for d in (OUT, ROOT / "data/grid/roads")]; return dict(key=key, sec=round(time.time() - t0, 1))
+    hires.write_tiles(key, r["own"], dict(top=r["top"], rgb=rgb, kind=r["kind"]), r["fl"]); [(d / f"{key[0]}_{key[1]}.npz").unlink(missing_ok=True) for d in (OUT, DATA / "grid/roads")]; return dict(key=key, sec=round(time.time() - t0, 1))
 def main(cmd, names):
     if cmd == "sf": every = [(SF["x0"] + a * SB, SF["z0"] + b * SB) for b in range(4) for a in range(4)]
     else: every = sorted((tuple(map(int, p.stem.split("_"))) for p in HI.glob("*_*.npz") if not p.name.endswith(".part.npz")), key=lambda k: k[::-1])

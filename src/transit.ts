@@ -3,7 +3,7 @@
 // When the times change, the vehicle runs a little faster or slower until it is back on them, so it never jumps or reverses.
 // Adapted from Warsaw/Portland in voxels, (c) 2026 Piotr Migdał, MIT
 export type Mode = 's' | 'e' | 'l'
-export interface Net { v: string; name: string; routes: [id: string, short: string, long: string, kind: string, color: string][]; shapes: { v: number[]; y: number[]; k: [number, number][] }[]; stops: string[]; patterns: [shape: number, stops: number[], at: number[]][]; heads: string[] }
+export interface Net { v: string; name: string; routes: [id: string, short: string, long: string, kind: string, color: string][]; shapes: { v: number[]; y: number[]; k: [number, number][]; f?: [number, number][] }[]; stops: string[]; patterns: [shape: number, stops: number[], at: number[]][]; heads: string[] }
 export interface Row { p: number; r: number; h: number; i0: number; T: Float64Array }
 export interface Vehicle { id: string; v: string; m: Mode; d?: number; g: number[][] }
 export const rowsOf = (g: number[][]): Row[] => g.map(([p, r, h, i0, ...d]) => { let a = 0; return { p, r, h, i0, T: Float64Array.from(d, x => a += x) } })
@@ -59,12 +59,12 @@ export const STEP = 20, BRIDGE = 3
 export interface Pt { x: number; z: number; dx: number; dz: number }
 /** A route's line in world metres. Extends straight past either end. */
 export class Shape {
-  x: Float64Array; z: Float64Array; s: Float64Array; base: Float32Array; kind: Uint8Array; y: Float32Array; stamp: Int32Array
+  x: Float64Array; z: Float64Array; s: Float64Array; base: Float32Array; kind: Uint8Array; sure: Uint8Array; y: Float32Array; stamp: Int32Array
   constructor(sh: Net['shapes'][number]) {
     const n = sh.v.length / 2, m = sh.y.length; this.x = new Float64Array(n); this.z = new Float64Array(n); this.s = new Float64Array(n); this.base = new Float32Array(m); this.kind = new Uint8Array(m); this.y = new Float32Array(m); this.stamp = new Int32Array(m).fill(-1)
     for (let i = 0, a = 0, b = 0; i < n; i++) { a += sh.v[2 * i]; b += sh.v[2 * i + 1]; this.x[i] = a / 10; this.z[i] = b / 10; if (i) this.s[i] = this.s[i - 1] + Math.hypot(this.x[i] - this.x[i - 1], this.z[i] - this.z[i - 1]) }
     for (let i = 0, a = 0; i < m; i++) this.base[i] = (a += sh.y[i]) / 2
-    this.y.set(this.base); sh.k.forEach(([i, k], j) => this.kind.fill(k, i, sh.k[j + 1]?.[0] ?? m))
+    this.sure = new Uint8Array(m); for (const [a, b] of sh.f ?? []) this.sure.fill(1, a, b); this.y.set(this.base); sh.k.forEach(([i, k], j) => this.kind.fill(k, i, sh.k[j + 1]?.[0] ?? m))
   }
   at(s: number, o: Pt) {
     const S = this.s; let lo = 0, hi = S.length - 1; while (hi - lo > 1) { const m = (lo + hi) >> 1; if (S[m] <= s) lo = m; else hi = m }
@@ -82,10 +82,12 @@ export class Lines {
   agency: string; constructor(agency: string) { this.agency = agency }
   get(v: string): Net | undefined {
     if (this.net?.v === v) return this.net
-    if (Date.now() - this.asked > 10000) { this.asked = Date.now(); fetch(`/api/transit/${this.agency}`, { cache: 'no-store' }).then(r => r.ok ? r.json() : Promise.reject(Error(String(r.status)))).then((n: Net) => { this.net = n; this.shapes = [] }).catch(e => console.warn('timetable', this.agency, e)) }
+    if (Date.now() - this.asked > 10000) { this.asked = Date.now(); fetch(`${base}/api/transit/${this.agency}`, { cache: 'no-store' }).then(r => r.ok ? r.json() : Promise.reject(Error(String(r.status)))).then((n: Net) => { this.net = n; this.shapes = [] }).catch(e => console.warn('timetable', this.agency, e)) }
   }
   shape(i: number) { return this.shapes[i] ??= new Shape(this.net!.shapes[i]) }
 }
+let base = ''
+export const transitFrom = (b: string) => { base = b }
 const lines = new Map<string, Lines>()
 export const linesOf = (a: string) => { let l = lines.get(a); if (!l) lines.set(a, l = new Lines(a)); return l }
 const late = (d = 0) => { const m = Math.round(Math.abs(d) / 60); return m ? `${m} min ${d > 0 ? 'late' : 'early'}` : 'on time' }

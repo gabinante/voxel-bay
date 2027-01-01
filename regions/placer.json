@@ -1,0 +1,108 @@
+{
+ "name": "Placer County",
+ "place": "Placer County, California",
+ "lat0": 39.02,
+ "cmx": -13440381.36,
+ "cmy": 4724536.806,
+ "sea": false,
+ "detail": {
+  "within": [
+   "Placer County"
+  ],
+  "all": true,
+  "half": {
+   "within": [
+    "Placer County"
+   ],
+   "built": 0.06
+  }
+ },
+ "views": {
+  "Auburn": [-121.0775, 38.8965, 1900, 20, 60, 394],
+  "Roseville": [-121.2885, 38.7525, 2600, 330, 58, 72],
+  "Rocklin": [-121.2357, 38.7907, 3000, 20, 58, 95],
+  "Lincoln": [-121.293, 38.8915, 2400, 0, 58, 71],
+  "Foresthill Bridge": [-121.0385, 38.9215, 1700, 60, 66, 187],
+  "Foresthill": [-120.818, 39.0205, 2200, 60, 60, 1006],
+  "Palisades Tahoe": [-120.234, 39.197, 3600, 250, 62, 1915],
+  "Tahoe City": [-120.142, 39.169, 3000, 150, 62, 1919],
+  "Donner Pass": [-120.327, 39.317, 4200, 90, 66, 2183],
+  "Whole county": [-120.737, 39.02, 110000, 0, 38, 495]
+ },
+ "lidar": [
+  "CA_FEMALevee_1_D23",
+  "CA_SierraNevada_1_2022",
+  "CA_SierraNevada_2_2022",
+  "CA_SierraNevada_3_2022",
+  "CA_SierraNevada_4_2022",
+  "CA_SierraNevada_5_2022",
+  "CA_SierraNevada_6_2022",
+  "CA_SierraNevada_8_2022",
+  "CA_UpperSouthAmerican_Eldorado_2019",
+  "CA_NoCAL_Wildfires_PlumasNF_B2_2018",
+  "CA_NoCAL_Wildfires_TL_QL1_2018",
+  "CA_NoCAL_Wildfires_TL_QL2_2018",
+  "USGS_LPC_CA_NoCAL_Wildfires_B1_2018",
+  "USGS_LPC_CA_NoCAL_Wildfires_B2_2018",
+  "USGS_LPC_CA_NoCAL_Wildfires_B5a_2018",
+  "USGS_LPC_CA_NoCAL_Wildfires_PlumasNF_B2_2018",
+  "USGS_LPC_CA_Central_Valley_2017_LAS_2019",
+  "USGS_LPC_CA_FEMA_R9_Alpine_2017_LAS_2018",
+  "USGS_LPC_NV_Reno_Carson_QL1_2017_LAS_2018",
+  "CA_PlacerCo_2012"
+ ],
+ "imagery": "usgs",
+ "elevation": "3dep",
+ "canopy": true,
+ "tz": "America/Los_Angeles",
+ "live": [
+  "chp",
+  "cams"
+ ],
+ "caltrans": 3,
+ "geoid": -27,
+ "weather": {
+  "stations": [
+   "KAUN",
+   "KLHM",
+   "KTRK",
+   "KBLU",
+   "KSMF",
+   "KMCC",
+   "KGOO",
+   "KTVL"
+  ]
+ },
+ "transit": {
+  "placer": {
+   "name": "Placer County Transit",
+   "url": "https://feed.actionfigure.ai/placer-county-transit.zip",
+   "color": "#2f9e6e",
+   "mirror": "https://files.mobilitydatabase.org/mdb-3663/latest.zip"
+  },
+  "tart": {
+   "name": "Tahoe TART",
+   "url": "https://feed.actionfigure.ai/tahoe-area-regional-transit.zip",
+   "color": "#2b8fd6",
+   "mirror": "https://files.mobilitydatabase.org/mdb-3727/latest.zip"
+  },
+  "roseville": {
+   "name": "Roseville Transit",
+   "url": "https://iportal.sacrt.com/gtfs/Roseville/google_transit.zip",
+   "color": "#c2503f",
+   "mirror": "https://files.mobilitydatabase.org/mdb-1067/latest.zip"
+  },
+  "auburn": {
+   "name": "Auburn Transit",
+   "url": "https://www.auburn.ca.gov/DocumentCenter/View/3431",
+   "color": "#b08a2e",
+   "mirror": "https://files.mobilitydatabase.org/mdb-2275/latest.zip"
+  },
+  "amtrak": {
+   "name": "Amtrak",
+   "url": "https://content.amtrak.com/content/gtfs/GTFS.zip",
+   "color": "#3a6ea5",
+   "mirror": "https://files.mobilitydatabase.org/mdb-11/latest.zip"
+  }
+ }
+}

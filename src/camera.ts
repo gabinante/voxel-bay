@@ -14,12 +14,14 @@ export class CameraTool {
   private v = new THREE.Vector3()
 
   constructor(private el: HTMLElement, private cam: THREE.Camera, private ctl: MapControls, private canvas: HTMLElement) {
-    el.innerHTML = `<div class="dial"><button data-turn="1,0" aria-label="Turn left" title="Turn left (Q)">↺</button>
-<button id="compass" aria-label="Compass. Drag to turn and tilt, click to face north" title="Drag to turn and tilt. Click to face north."><svg viewBox="-32 -32 64 64" aria-hidden="true"><circle r="30"/><g><path class="n" d="M0-20 6 0H-6z"/><path d="M0 20 6 0H-6z"/><text y="-21.5">N</text></g></svg></button>
-<button data-turn="-1,0" aria-label="Turn right" title="Turn right (E)">↻</button></div>
-<div class="seg" role="group" aria-label="Viewing angle">${Object.keys(VIEWS).map(k => `<button data-view="${k}" aria-pressed="false">${k}</button>`).join('')}</div>
-<div class="seg"><button data-turn="0,-1" aria-label="Look from higher" title="Look from higher (R)">▲</button><button data-turn="0,1" aria-label="Look from lower" title="Look from lower (F)">▼</button><button id="orbit" aria-pressed="false" title="Keep turning around the middle of the view">Orbit</button></div>
-<div class="seg" role="group" aria-label="What dragging the map does"><button data-drag="move" aria-pressed="true">Drag moves</button><button data-drag="turn" aria-pressed="false">Drag turns</button></div>`
+    el.innerHTML = `<div id="tray" hidden><div class="seg" role="group" aria-label="Viewing angle">${Object.keys(VIEWS).map(k => `<button data-view="${k}" aria-pressed="false">${k}</button>`).join('')}</div>
+<div class="seg"><button data-turn="1,0" aria-label="Turn left" title="Turn left (Q)">↺</button><button data-turn="-1,0" aria-label="Turn right" title="Turn right (E)">↻</button><button data-turn="0,-1" aria-label="Look from higher" title="Look from higher (R)">▲</button><button data-turn="0,1" aria-label="Look from lower" title="Look from lower (F)">▼</button></div>
+<div class="seg"><button id="orbit" aria-pressed="false" title="Keep turning around the middle of the view">Orbit</button></div>
+<div class="seg" id="dragging" role="group" aria-label="What dragging the map does"><button data-drag="move" aria-pressed="true">Drag moves</button><button data-drag="turn" aria-pressed="false">Drag turns</button></div></div>
+<button id="more" aria-expanded="false" aria-controls="tray" aria-label="More camera controls" title="More camera controls">⋯</button>
+<button id="compass" aria-label="Compass. Drag to turn and tilt, click to face north" title="Drag to turn and tilt. Click to face north."><svg viewBox="-32 -32 64 64" aria-hidden="true"><circle r="31"/><g><path class="n" d="M0-20 6 0H-6z"/><path d="M0 20 6 0H-6z"/><text y="-20.5">N</text></g></svg></button>`
+    const tray = el.querySelector<HTMLElement>('#tray')!, more = el.querySelector<HTMLElement>('#more')!
+    more.onclick = () => { tray.hidden = !tray.hidden; more.setAttribute('aria-expanded', String(!tray.hidden)) }
     this.rose = el.querySelector('g')!
     for (const b of el.querySelectorAll<HTMLElement>('[data-turn]')) {
       const d = b.dataset.turn!.split(',').map(Number) as [number, number], id = 'b' + b.dataset.turn, stop = () => this.held.delete(id)

@@ -1,0 +1,108 @@
+{
+ "name": "Voxel Bay",
+ "place": "San Francisco Bay Area",
+ "lat0": 37.7749,
+ "cmx": -13596779.804555878,
+ "cmy": 4536233.934851959,
+ "tz": "America/Los_Angeles",
+ "country": "US",
+ "sea": true,
+ "stored": "root",
+ "window": {
+  "x0": -32768,
+  "z0": -16384,
+  "size": 16384
+ },
+ "views": {
+  "Downtown": [-122.3985, 37.792, 2600, 235, 62],
+  "Golden Gate": [-122.4775, 37.8165, 3400, 330, 68],
+  "Mission": [-122.4195, 37.76, 1900, 20, 58],
+  "Twin Peaks": [-122.443, 37.756, 3000, 60, 68],
+  "SFO": [-122.379, 37.6165, 5500, 330, 55],
+  "Oakland": [-122.2712, 37.804, 4200, 60, 60],
+  "San Jose": [-121.889, 37.334, 5000, 330, 58],
+  "Whole Bay": [-122.22, 37.68, 88000, 0, 38]
+ },
+ "lidar": [
+  "CA_CaliforniaGaps_3_B23",
+  "CA_SolanoCounty_1_A23",
+  "CA_ContraCosta_1_2022",
+  "CA_NorthernCA_1_B22",
+  "CA_AlamedaCo_1_2021",
+  "CA_AlamedaCo_2_2021",
+  "CA_AlamedaCo_3_2021",
+  "CA_SantaClaraCounty_2020",
+  "USGS_LPC_CA_NoCAL_Wildfires_B5b_2018",
+  "USGS_LPC_CA_NoCal_Wildfires_B5b_QL1_2018",
+  "ARRA-CA_GoldenGate_2010",
+  "ARRA-CA_SanFranCoast_2010"
+ ],
+ "live": [
+  "bart",
+  "muni",
+  "caltrain",
+  "vta",
+  "bikes",
+  "tide",
+  "currents",
+  "ocean",
+  "chp",
+  "calls",
+  "cams"
+ ],
+ "caltrans": 4,
+ "geoid": -32,
+ "weather": {
+  "stations": [
+   "KSFO",
+   "KOAK",
+   "KSJC",
+   "KHAF",
+   "KAPC",
+   "KLVK",
+   "KCCR"
+  ],
+  "points": [
+   [
+    "San Francisco",
+    37.77,
+    -122.42
+   ],
+   [
+    "SFO",
+    37.62,
+    -122.38
+   ],
+   [
+    "Oakland",
+    37.8,
+    -122.25
+   ],
+   [
+    "San Jose",
+    37.34,
+    -121.89
+   ],
+   [
+    "Half Moon Bay",
+    37.5,
+    -122.48
+   ],
+   [
+    "Marin",
+    37.95,
+    -122.55
+   ],
+   [
+    "Concord",
+    37.98,
+    -122.03
+   ],
+   [
+    "Livermore",
+    37.68,
+    -121.77
+   ]
+  ]
+ }
+}

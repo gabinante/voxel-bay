@@ -11,3 +11,4 @@ for (const [q, [name, city]] of Object.entries(FAMOUS)) test(`"${q}" finds ${nam
 for (const q of ['city hall', 'castro st']) for (const city of ['San Francisco', 'Oakland']) test(`"${q}" from ${city} stays in ${city}`, { skip }, () => assert.equal(search(q, FROM[city])[0].city, city))
 test('Oakland City Hall is the one downtown', { skip }, () => { const h = search('oakland city hall', null)[0]; assert.ok(Math.hypot((h.lon + 122.2724) * 88, (h.lat - 37.8053) * 111) < .3) })
 test('odd input is harmless', { skip }, () => { for (const q of ['', '   ', '<>', '__proto__', 'constructor', 'zzzzqqq', '-'.repeat(80), 'a b c d e f g h i j']) assert.ok(Array.isArray(search(q, null))) })
+test('a street is found without its "St", nearest first', { skip }, () => { for (const [q, name] of [['valencia', 'Valencia St'], ['guerrero', 'Guerrero St']]) { const h = search(q, [-122.4, 37.79])[0]; assert.deepEqual([h.name, h.city], [name, 'San Francisco']) } })

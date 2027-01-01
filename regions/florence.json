@@ -1,0 +1,69 @@
+{
+ "name": "Florence",
+ "place": "Florence, Italy",
+ "lat0": 43.77,
+ "cmx": 1252900.869,
+ "cmy": 5429917.869,
+ "sea": false,
+ "detail": {
+  "polygons": [
+   [
+    [11.2, 43.752],
+    [11.3, 43.752],
+    [11.3, 43.795],
+    [11.2, 43.795]
+   ]
+  ],
+  "all": true
+ },
+ "views": {
+  "Duomo": [11.2558, 43.7731, 1100, 20, 58, 69],
+  "Ponte Vecchio": [11.2531, 43.768, 900, 350, 60, 59],
+  "Piazzale Michelangelo": [11.265, 43.7629, 1800, 330, 62, 121],
+  "Tuscany": [11.255, 43.77, 90000, 0, 38, 78]
+ },
+ "lidar": [],
+ "imagery": "satellite",
+ "elevation": "copernicus",
+ "canopy": true,
+ "tz": "Europe/Rome",
+ "transit": {
+  "gest": {
+   "name": "Florence trams (GEST)",
+   "url": "https://dati.toscana.it/dataset/8bb8f8fe-fe7d-41d0-90dc-49f2456180d1/resource/1f62d551-65f4-49f8-9a99-e19b02077be3/download/gest.gtfs",
+   "mirror": "https://files.mobilitydatabase.org/tld-6956/latest.zip",
+   "color": "#c8453b"
+  },
+  "urban": {
+   "name": "Florence buses",
+   "url": "https://dati.toscana.it/dataset/8bb8f8fe-fe7d-41d0-90dc-49f2456180d1/resource/20813d08-a8dd-48ad-9fd5-38ca16a2fd79/download/48-urbanoareametropolitanafiorentina.gtfs",
+   "mirror": "https://files.mobilitydatabase.org/tld-6959/latest.zip",
+   "color": "#3f7fc4"
+  }
+ },
+ "weather": {
+  "points": [
+   [
+    "Florence",
+    43.77,
+    11.255
+   ],
+   [
+    "Prato",
+    43.88,
+    11.1
+   ],
+   [
+    "Empoli",
+    43.72,
+    10.95
+   ],
+   [
+    "Arezzo",
+    43.46,
+    11.88
+   ]
+  ]
+ },
+ "geoid": 47
+}

@@ -39,7 +39,7 @@ def get(a):
     Image.fromarray(o[3]).save(D / f"{i}_{j}n.jpg", quality=88); Image.fromarray(o[:3].transpose(1, 2, 0)).save(out.with_suffix(".part"), "JPEG", quality=92); out.with_suffix(".part").rename(out); return f"{(o[:3].max(0) > 0).mean():.2f}"
 FILES = files()
 if __name__ == "__main__":
-    k = np.load(ROOT / "data/grid/bay.npz")["kind"]; o = [(SF[a] + HALF) // 8 for a in ("z0", "x0")]; w = W // 8; bad = 0
+    k = np.load(DATA / "grid/bay.npz")["kind"]; o = [(SF[a] + HALF) // 8 for a in ("z0", "x0")]; w = W // 8; bad = 0
     jobs = [tuple(map(int, a.split("_"))) for a in sys.argv[1:]] or [(i, j) for j in range(N) for i in range(N) if (k[o[0] + j * w:o[0] + (j + 1) * w, o[1] + i * w:o[1] + (i + 1) * w] != 1).any()]
     with ThreadPoolExecutor(8) as ex:
         for n, (a, r) in enumerate(zip(jobs, ex.map(get, jobs)), 1): bad += r.startswith("FAILED"); print(f"{n}/{len(jobs)}", *a, r, flush=True)

@@ -1,6 +1,6 @@
 """Turn raw lidar / DEM / imagery / footprints into full-resolution grids.
 
-usage: voxelize.py sf | bay   (sf at 1 m, bay at 8 m)
+usage: voxelize.py sf | bay   (bay: the whole region at 8 m; sf: San Francisco at 1 m)
 Writes data/grid/{name}.npz with
   ground, top : int16 decimetres (NAVD88)
   rgb         : uint8 x3
@@ -16,7 +16,7 @@ import tifffile
 from scipy import ndimage as ndi
 from geo import *
 
-OUT = ROOT / "data/grid"; OUT.mkdir(exist_ok=True, parents=True)
+OUT = DATA / "grid"; OUT.mkdir(exist_ok=True, parents=True)
 
 def mosaic(name, g, kind):
     n = g["size"] // max(g["cell"], 2)
@@ -27,7 +27,7 @@ def mosaic(name, g, kind):
             f = RAW / f"{name}_{kind}_{i}_{j}{'.jpg' if kind == 'naip' else '.tif'}"
             t = np.asarray(Image.open(f).convert("RGB")) if kind == "naip" else tifffile.imread(f)
             a[j*px:(j+1)*px, i*px:(i+1)*px] = t
-    if kind == "dem": a[~np.isfinite(a) | (a < -100) | (a > 2000)] = 0   # nodata is open ocean
+    if kind == "dem": a[~np.isfinite(a) | (a < SPEC.get("low", -100)) | (a > 9000)] = BASE; a -= BASE   # nodata is open ocean
     if g["cell"] == 1: a = np.array(Image.fromarray(a).resize((2 * n, 2 * n), Image.BILINEAR))
     return a
 
@@ -172,10 +172,11 @@ def sf():
 def bay():
     import shapely
     g = BAY; n = g["size"] // g["cell"]
-    ground, rgb = mosaic("bay", g, "dem"), np.load(RAW / "bay_rgb.npy")
+    rgb = np.load(RAW / "bay_rgb.npy"); dsm = RAW / "bay_dsm.npy"; ground = np.load(dsm) - BASE if dsm.exists() else mosaic("bay", g, "dem")
+    if ground.max() > 3270 or ground.min() < -990: sys.exit(f"heights {ground.min():.0f} to {ground.max():.0f} m do not fit; set \"base\" in regions/{REGION}.json to about {ground.min() + BASE + 900:.0f}")
     rows, geo = load("buildings", "height, num_floors", g)
     hgt, fl = (np.ma.filled(rows[k].astype(float), np.nan) for k in ("height", "num_floors"))
-    h = np.where(np.isfinite(hgt), hgt, np.where(np.isfinite(fl), fl * 3.3, np.nan))
+    h = mapped_height(hgt, fl)
     area = shapely.area(geo) * (111319 * K) * 111319
     h = np.where(np.isfinite(h), h, np.where(area > 1500, 9.0, 5.5)).clip(2.5, 330)
     print("buildings", len(geo), "with height", int(np.isfinite(hgt).sum()), flush=True)
@@ -184,11 +185,15 @@ def bay():
     b = np.asarray(im).astype(np.float32).reshape(n, 2, n, 2)
     cover = (b > 0).mean((1, 3)); mean = b.sum((1, 3)) / np.maximum((b > 0).sum((1, 3)), 1)
     built = cover >= 0.5
-    water = water_mask(g); sea = water & (ground < 3.5); ground[sea] = 0
-    built &= ~sea
+    water = water_mask(g); tree = np.load(RAW / "canopy8.npy").astype(np.float32) if (RAW / "canopy8.npy").exists() else None
+    if dsm.exists():
+        import globe
+        ground = globe.ground(ground, (cover > .2) | (tree >= 3 if tree is not None else False), g["cell"]).astype(np.float32)
+    sea = water & (ground < 3.5) & SPEC.get("sea", True); ground[sea] = 0; built &= ~sea
     G = (ground * 10).astype(np.int16)
     top = G + np.where(built, mean, 0).astype(np.int16)
     kind = np.zeros((n, n), np.uint8); kind[water] = 5; kind[built] = 2; kind[sea] = 1
+    if tree is not None: t = (kind == 0) & (tree >= 3); top[t] += (tree[t] * 10).astype(np.int16); kind[t] = 3       # satellite tree heights, where there is no lidar
     print("kinds", np.bincount(kind.ravel()))
     np.savez(OUT / "bay.npz", ground=G, top=top, rgb=rgb, kind=kind)
 

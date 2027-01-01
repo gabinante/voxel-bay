@@ -1,6 +1,10 @@
 import * as THREE from 'three'
 import { NU, NIGHT_LIT, NIGHT_PARS, NIGHT_WATER } from './night'
-export interface Index { v?: string; half: number; cmx: number; cmy: number; k: number; tile: number; levels: Record<string, Record<string, [number, number]>> }
+/** root.json: the levels from `split` up, and the version of each piece of the index below it (ix/{x}_{z}.json, one per tile of that level). */
+export interface Index { v: string; half: number; cmx: number; cmy: number; k: number; tile: number; base?: number; split: number; min: number; parts: Record<string, string>; levels: Record<string, Record<string, [number, number]>> }
+/** far: a neighbouring region on the horizon, drawn coarsely, by few workers and without shadows. globe: the same, bent onto a sphere
+ *  around the origin (north is +y, longitude 0 is +z), for the globe page. */
+interface Opt { url: string; far?: boolean; globe?: boolean }
 export const U = {
   uSun: { value: new THREE.Vector3(0, 1, 0) }, uSunCol: { value: new THREE.Color() }, uSky: { value: new THREE.Color() }, uGround: { value: new THREE.Color() },
   uFog: { value: new THREE.Color() }, uFogD: { value: 1e-5 }, uFogH: { value: 500 }, uNight: { value: 0 }, uTime: { value: 0 }, uTide: { value: 1 },
@@ -15,7 +19,7 @@ export const FOG = `uniform vec3 uFog; uniform float uFogD, uFogH;
 vec3 fogged(vec3 c, vec3 w){ vec3 d=w-cameraPosition; float L=length(d), a=max(cameraPosition.y,0.)/uFogH, b=max(w.y,0.)/uFogH, s=b-a;
   float m = abs(s)<1e-3 ? exp(-a) : (exp(-a)-exp(-b))/s; return mix(uFog, c, exp(-L*uFogD*m)); }
 vec3 tone(vec3 c){ c=c*(2.51*c+.03)/(c*(2.43*c+.59)+.14); return pow(clamp(c,0.,1.),vec3(1./2.2)); }`
-const vert = `attribute vec4 qa; attribute vec4 qb; uniform float uCell, uTide, uTime; ${SEA}
+const vert = `attribute vec4 qa; attribute vec4 qb; uniform float uCell, uTide, uTime; uniform vec4 uMap; ${SEA}
 varying vec3 vW, vC; varying float vDown, vUp; flat varying float vPack; flat varying vec2 vCellId;
 void main(){ float f=mod(qb.w,8.), k=mod(floor(qb.w/8.),8.), sub=floor(qa.w/64.); vPack=qb.w+256.*(qa.w-sub*64.);
   float x=mod(qa.x,256.), z=floor(qa.x/256.); vec2 q=position.xy; float y=(qa.y-1000.)*.1, l=qa.z*.1; vec3 p;
@@ -23,6 +27,11 @@ void main(){ float f=mod(qb.w,8.), k=mod(floor(qb.w/8.),8.), sub=floor(qa.w/64.)
   else if(f<3.5) p=vec3(x+q.x,y-l*(1.-q.y),z+1.); else if(f<4.5) p=vec3(x+1.-q.x,y-l*(1.-q.y),z); else p=vec3(x+q.x,y,z+q.y);
   if(sub>.5){ float u=max(1.,uCell/8.); sub=floor(sub/2.); p.xz=vec2(x,z)*uCell+(p.xz-vec2(x,z)+vec2(mod(sub,8.),floor(sub/8.)))*u; } else p.xz*=uCell;
   if(k>.5&&k<1.5) p.y+=uTide; vDown=f>.5&&f<4.5?l*(1.-q.y):0.; vUp=l*q.y;
+#ifdef GLOBE
+  vec4 g=modelMatrix*vec4(p,1.); vW=g.xyz; vC=pow(qb.rgb/255.,vec3(2.2)); vCellId=floor((modelMatrix[3].xz)/uCell+.5)+vec2(x,z);
+  float lo=uMap.x+g.x/(uMap.z*6378137.), la=atan(sinh(uMap.y-g.z/(uMap.z*6378137.)));
+  gl_Position=projectionMatrix*viewMatrix*vec4((6378137.+uMap.w+g.y)*vec3(cos(la)*sin(lo),sin(la),cos(la)*cos(lo)),1.); return;
+#endif
   vec4 w=modelMatrix*vec4(p,1.); if(k>.5&&k<1.5&&uCell<17.){ float ph=swellPh(w.xz); w.y+=swellAmp(w.xz)*(sin(ph)+.18*sin(ph*2.+1.)); } vW=w.xyz; vC=pow(qb.rgb/255.,vec3(2.2)); vCellId=floor((modelMatrix[3].xz)/uCell+.5)+vec2(x,z);
   gl_Position=projectionMatrix*viewMatrix*w; }`
 const frag = `uniform mat4 uShV; uniform float uShR,uShF,uShOn; uniform sampler2D uShT; uniform float uCell,uNight,uTime; uniform vec3 uSun,uSunCol,uSky,uGround; ${FOG} ${SEA}
@@ -69,6 +78,15 @@ void main(){
   }
   gl_FragColor=vec4(tone(fogged(c,vW)),1.); }`
 
+/** From space: steady daylight, no weather, shadows or waves. */
+const globeFrag = `uniform float uCell; varying vec3 vW, vC; varying float vDown; flat varying float vPack; flat varying vec2 vCellId;
+vec3 tone(vec3 c){ c=c*(2.51*c+.03)/(c*(2.43*c+.59)+.14); return pow(clamp(c,0.,1.),vec3(1./2.2)); }
+void main(){ float f=mod(vPack,8.), k=mod(floor(vPack/8.),8.), ao=mod(floor(vPack/64.),4.); vec3 c;
+  vec3 n=f<.5?vec3(0,1,0):f<1.5?vec3(1,0,0):f<2.5?vec3(-1,0,0):f<3.5?vec3(0,0,1):vec3(0,0,-1);
+  if((k>.5&&k<1.5)||k>4.5) c=vec3(.035,.10,.125);
+  else { float lum=dot(vC,vec3(.3,.6,.1)); c=max(mix(vec3(lum),vC,1.45),0.)*.72*(.55+1.25*max(dot(n,normalize(vec3(-.5,.8,-.35))),0.))*(1.-ao*.1); }
+  vec2 e=abs(fract(vW.xz/uCell+.5)-.5)*uCell, fw=fwidth(vW.xz); float px=max(fw.x,fw.y); c*=1.-(1.-smoothstep(0.,px*1.2,min(e.x,e.y)))*.22*(1.-smoothstep(.08,.35,px/uCell));
+  gl_FragColor=vec4(tone(c),1.); }`
 interface Tile { mesh?: THREE.Mesh; top?: Int16Array; kind?: Uint8Array; hang?: Uint32Array; state: 0 | 1 | 2; used: number; L: number; x: number; z: number; quads: number }
 export class World {
   group = new THREE.Group(); tiles = new Map<string, Tile>(); mats: THREE.ShaderMaterial[] = []; detail = 4; depth: THREE.ShaderMaterial[] = []
@@ -76,12 +94,15 @@ export class World {
   private quad = new THREE.BufferAttribute(new Float32Array([0, 0, 0, 1, 0, 0, 1, 1, 0, 0, 1, 0]), 3); private idx = new THREE.BufferAttribute(new Uint16Array([0, 1, 2, 0, 2, 3]), 1)
   /** The finest level: -1 (0.5 m) where it has been built. */
   minL: number; maxL: number; pending = 0; drawn = 0; quads = 0; version = 0
-  constructor(public ix: Index) {
-    const all = Object.keys(ix.levels).map(Number); this.minL = Math.min(...all); this.maxL = Math.max(...all)
-    for (let L = this.minL; L <= this.maxL; L++) this.mats[L] = new THREE.ShaderMaterial({ vertexShader: vert, fragmentShader: frag, uniforms: { ...U, ...NU, uCell: { value: 2 ** L } } })
+  private asked = new Map<string, boolean>(); private parts = 0
+  constructor(public ix: Index, private opt: Opt) {
+    this.minL = opt.far || opt.globe ? ix.split : ix.min; this.maxL = Math.max(...Object.keys(ix.levels).map(Number)); for (let L = ix.min; L < ix.split; L++) ix.levels[L] = {}
+    for (let L = this.minL; L <= this.maxL; L++) this.mats[L] = opt.globe
+      ? new THREE.ShaderMaterial({ defines: { GLOBE: 1 }, vertexShader: vert, fragmentShader: globeFrag, uniforms: { ...U, uCell: { value: 2 ** L }, uMap: { value: new THREE.Vector4(ix.cmx / 6378137, ix.cmy / 6378137, ix.k, ix.base ?? 0) } } })
+      : new THREE.ShaderMaterial({ vertexShader: vert, fragmentShader: frag, uniforms: { ...U, ...NU, uCell: { value: 2 ** L } } })
     for (let L = this.minL; L <= this.maxL; L++) this.depth[L] = new THREE.ShaderMaterial({ side: THREE.DoubleSide, uniforms: { ...U, uCell: { value: 2 ** L } },
       vertexShader: vert, fragmentShader: `uniform mat4 uShV; uniform float uShF; varying vec3 vW; void main(){ gl_FragColor=vec4(-(uShV*vec4(vW,1.)).z/uShF,0.,0.,1.); }` })
-    for (let i = 0; i < Math.max(2, Math.min(8, (navigator.hardwareConcurrency || 4) - 2)); i++) {
+    for (let i = 0; i < (opt.far || opt.globe ? 1 : Math.max(2, Math.min(8, (navigator.hardwareConcurrency || 4) - 2))); i++) {
       const w = new Worker(new URL('./mesher.ts', import.meta.url), { type: 'module' }); this.busy[i] = 0
       w.onmessage = e => { this.busy[i]--; this.pending--; this.done(e.data); this.pump() }; this.pool.push(w)
     }
@@ -101,7 +122,7 @@ export class World {
     g.setAttribute('qa', new THREE.InstancedBufferAttribute(m.a, 4)); g.setAttribute('qb', new THREE.InstancedBufferAttribute(m.b, 4)); g.instanceCount = m.n
     const s = 128 * 2 ** t.L, [lo, hi] = this.ix.levels[t.L][`${t.x}_${t.z}`]
     g.boundingBox = new THREE.Box3(new THREE.Vector3(0, lo / 10 - 40, 0), new THREE.Vector3(s, hi / 10 + 10, s)); g.boundingSphere = g.boundingBox.getBoundingSphere(new THREE.Sphere())
-    const mesh = new THREE.Mesh(g, this.mats[t.L]); mesh.position.set(t.x * s - this.ix.half, 0, t.z * s - this.ix.half); mesh.matrixAutoUpdate = false; mesh.updateMatrix(); mesh.visible = false
+    const mesh = new THREE.Mesh(g, this.mats[t.L]); mesh.position.set(t.x * s - this.ix.half, 0, t.z * s - this.ix.half); mesh.matrixAutoUpdate = false; mesh.updateMatrix(); mesh.visible = false; mesh.frustumCulled = !this.opt.globe
     this.group.add(mesh); t.mesh = mesh; t.top = m.top; t.kind = m.kind; t.hang = m.hang; t.state = 2; t.quads = m.n; this.version++
   }
   private want(L: number, x: number, z: number, d: number) {
@@ -109,14 +130,25 @@ export class World {
     if (!t) { t = { state: 0, used: 0, L, x, z, quads: 0 }; this.tiles.set(key, t) }
     t.used = this.frame; if (t.state === 0) this.queue.push({ key, d }); return t
   }
+  /** Gives back the workers and the graphics memory. */
+  dispose() { for (const w of this.pool) w.terminate(); for (const t of this.tiles.values()) t.mesh?.geometry.dispose(); for (const m of [...this.mats, ...this.depth]) m?.dispose(); this.tiles.clear(); this.queue = [] }
   /** True once everything in view is drawn at its final detail. */
-  get settled() { return this.drawn > 0 && !this.pending && !this.queue.length }
+  get settled() { return this.drawn > 0 && !this.pending && !this.queue.length && !this.parts }
+  private stamp(t: Tile) { const s = this.ix.split - t.L; return s > 0 ? this.ix.parts[`${t.x >> s}_${t.z >> s}`] : this.ix.v }
+  /** Whether the index below a tile of level `split` is here; asks for it the first time. */
+  private part(k: string) {
+    const v = this.ix.parts[k]; if (!v) return false; const have = this.asked.get(k); if (have !== undefined) return have
+    this.asked.set(k, false); this.parts++
+    fetch(`${this.opt.url}/ix/${k}.json?v=${v}`).then(r => r.ok ? r.json() : Promise.reject(Error(String(r.status)))).then((p: { levels: Index['levels'] }) => { for (const L in p.levels) Object.assign(this.ix.levels[L], p.levels[L]); this.asked.set(k, true) })
+      .catch(e => { console.warn('index', k, e); setTimeout(() => this.asked.delete(k), 4000) }).finally(() => { this.parts-- })
+    return false
+  }
   /** Hands waiting tiles to the workers, a few each so that none sits idle between frames. */
   private pump() {
     while (this.queue.length) {
       const i = this.busy.indexOf(Math.min(...this.busy)); if (this.busy[i] >= 3) return
       const { key } = this.queue.pop()!, t = this.tiles.get(key); if (!t || t.state) continue; t.state = 1; this.busy[i]++; this.pending++
-      this.pool[i].postMessage({ id: key, url: new URL(`/tiles/${key}.bin?v=${this.ix.v ?? ''}`, location.href).href, cell: 2 ** t.L })
+      this.pool[i].postMessage({ id: key, url: new URL(`${this.opt.url}/${key}.bin?v=${this.stamp(t)}`, location.href).href, cell: 2 ** t.L })
     }
   }
   update(cam: THREE.Vector3) {
@@ -127,7 +159,7 @@ export class World {
       return Math.hypot(Math.max(X - cam.x, 0, cam.x - X - s), Math.max(0, cam.y - 100), Math.max(Z - cam.z, 0, cam.z - Z - s)) / s }
     const visit = (L: number, x: number, z: number, t: Tile, draw: boolean) => {
       const d = near(L, x, z)
-      if (L > this.minL && d < this.detail * .5 && this.ix.levels[L - 1][`${2 * x}_${2 * z}`]) {
+      if (L > this.minL && d < this.detail * .5 && (L !== this.ix.split || this.part(`${x}_${z}`)) && this.ix.levels[L - 1][`${2 * x}_${2 * z}`]) {
         const c = [0, 1, 2, 3].map(i => this.want(L - 1, 2 * x + (i & 1), 2 * z + (i >> 1), d)), all = draw && c.every(q => q.state === 2)
         for (const q of c) visit(q.L, q.x, q.z, q, all); if (all) return
       }
@@ -159,6 +191,11 @@ export class World {
     const H = this.ix.half; if (Math.abs(x) >= H || Math.abs(z) >= H) return 0
     for (let L = this.minL; L <= this.maxL; L++) { const s = 128 * 2 ** L, i = Math.floor((x + H) / s), j = Math.floor((z + H) / s), t = this.tiles.get(`${L}/${i}_${j}`)
       if (t?.top) { const c = 2 ** L; const k = (Math.floor((z + H - j * s) / c) + 1) * 130 + Math.floor((x + H - i * s) / c) + 1, st = Math.min(c, 4); return t.kind![k] === 1 ? 0 : Math.max(1, Math.round(t.top[k] / 10 / st)) * st } }
+    return 0
+  }
+  /** A height near the ground here, known before any tile has loaded: the lowest of the smallest square root.json lists. */
+  floor(x: number, z: number) {
+    const H = this.ix.half; for (let L = this.ix.split; L <= this.maxL; L++) { const s = 128 * 2 ** L, r = this.ix.levels[L]?.[`${Math.floor((x + H) / s)}_${Math.floor((z + H) / s)}`]; if (r) return r[0] / 10 }
     return 0
   }
   /** Tops of what hangs over a point (bridge decks, cables), lowest first; none where bridges are drawn solid. */

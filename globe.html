@@ -1,0 +1,8 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 8 8'%3E%3Cpath fill='%23ff6a45' d='M1 3h2v5H1zM3 0h2v8H3zM5 4h2v4H5z'/%3E%3C/svg%3E"><title>Globe</title><link rel="preload" href="/api/regions" as="fetch" crossorigin><link rel="stylesheet" href="/src/style.css"></head><body>
+<canvas id="c" aria-label="Globe showing every region built so far"></canvas><img id="last" alt="" hidden>
+<script>{ const s = sessionStorage.getItem('last'); if (s && location.hash) { const i = document.getElementById('last'); i.src = s; i.hidden = false } }</script>
+<header><h1>Globe</h1><p id="where"></p></header>
+<div id="pins"></div>
+<aside><h2>Regions</h2><div id="regions"></div><p id="hint">Drag to move, scroll to zoom, right-drag to turn and tilt. Zoom into a region to open it.</p></aside>
+<script type="module" src="/src/globe.ts"></script></body></html>
